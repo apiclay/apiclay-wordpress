@@ -673,7 +673,7 @@ apiclay_test(
 		apiclay_assert_same( 18, count( $seen_tools ), 'all 18 MCP tools invoked' );
 		apiclay_assert( ! isset( $seen_tools['apiclay_client_app_call']['headers'] ), 'apiclay_client_app_call omits headers per schema' );
 		apiclay_assert_same( 'semantic_tree', $seen_tools['apiclay_extract_url']['format'], 'apiclay_extract_url normalizes semantic alias' );
-		apiclay_assert_same( 'datacenter', $seen_tools['apiclay_extract_url']['proxy_type'], 'apiclay_extract_url fills default proxy_type' );
+		apiclay_assert_same( 'residential', $seen_tools['apiclay_extract_url']['proxy_type'], 'apiclay_extract_url fills default residential proxy_type' );
 
 		// Genuine client-side safety guards (URL path safety, CRLF/control chars, blank/bool/non-finite numeric checks, JSON object checks).
 		apiclay_assert( ! is_wp_error( $mcp->extract_url( array( 'url' => 'https://example.com', 'proxy_type' => 'satellite' ) ) ), 'future catalog proxy_type slug accepted' );
@@ -759,12 +759,12 @@ apiclay_test(
 
 // 11. ApiClay /v1/ REST API (/v1/account/status, /v1/pricing/catalog) & legacy extract_proxy_mode="none" migration.
 apiclay_test(
-	'ApiClay /v1/ REST API endpoints work cleanly and legacy extract_proxy_mode="none" falls back safely to datacenter',
+	'ApiClay /v1/ REST API endpoints work cleanly and legacy extract_proxy_mode="none" falls back safely to residential',
 	function () {
 		update_option(
 			APICLAY_OPTION_KEY,
 			array(
-				'api_key'            => 'apiclay_v2_bridge_key',
+				'api_key'            => 'apiclay_rest_bridge_key',
 				'extract_proxy_mode' => 'none', // Legacy broken value must never send empty proxy header.
 			)
 		);
@@ -773,19 +773,19 @@ apiclay_test(
 		$proxy_json = $client->build_extract_proxy_header();
 		apiclay_assert( ! is_wp_error( $proxy_json ), 'legacy none mode falls back cleanly' );
 		$proxy_dec = json_decode( $proxy_json, true );
-		apiclay_assert_same( 'datacenter', $proxy_dec['apiclay'], 'legacy none coerces to apiclay datacenter pool' );
+		apiclay_assert_same( 'residential', $proxy_dec['apiclay'], 'legacy none coerces to apiclay residential pool' );
 
 		$settings = new ApiClay_Settings( $client );
 		$clean    = $settings->sanitize_settings( array( 'extract_proxy_mode' => 'none' ) );
-		apiclay_assert_same( 'apiclay_datacenter', $clean['extract_proxy_mode'], 'sanitize_settings coerces none to apiclay_datacenter' );
+		apiclay_assert_same( 'apiclay_residential', $clean['extract_proxy_mode'], 'sanitize_settings coerces none to apiclay_residential' );
 
 		ApiClay_WP_Test_State::$http_handler = function ( $url, $args ) {
-			apiclay_assert_same( 'Bearer apiclay_v2_bridge_key', $args['headers']['Authorization'], 'Bearer sent to bridge' );
+			apiclay_assert_same( 'Bearer apiclay_rest_bridge_key', $args['headers']['Authorization'], 'Bearer sent to bridge' );
 			apiclay_assert_same( 0, $args['redirection'], 'bridge disables redirects to protect Bearer token' );
 			if ( false !== strpos( $url, '/v1/account/status' ) ) {
 				return array(
 					'response' => array( 'code' => 200 ),
-					'body'     => json_encode( array( 'balance' => 42.5, 'currency' => 'credits' ) ),
+					'body'     => json_encode( array( 'balance' => 42.5, 'timezone' => 'UTC', 'currency' => 'credits' ) ),
 					'headers'  => array( 'content-type' => 'application/json' ),
 				);
 			}
@@ -797,7 +797,10 @@ apiclay_test(
 							'available'          => true,
 							'browser_render_fee' => 0.005,
 							'captcha_fee'        => 0.002,
-							'options'            => array( array( 'type' => 'datacenter', 'country' => 'US', 'price_per_gb' => 0.5 ) ),
+							'options'            => array(
+								array( 'type' => 'residential', 'country' => 'US', 'price_per_gb' => 2.0 ),
+								array( 'type' => 'datacenter', 'country' => 'GB', 'price_per_gb' => 0.5 ),
+							),
 						)
 					),
 					'headers'  => array( 'content-type' => 'application/json' ),
@@ -806,13 +809,20 @@ apiclay_test(
 			return array( 'response' => array( 'code' => 404 ), 'body' => '{"error":"Not found"}', 'headers' => array() );
 		};
 
-		$bal = $client->get_account_status( array( 'tz' => 'UTC' ) );
+		$bal = $client->get_account_status( array( 'tz' => 'UTC', 'days' => 5, 'start_date' => '2026-12-01T14:30:00Z' ) );
 		apiclay_assert( ! is_wp_error( $bal ) && 42.5 === $bal['data']['balance'], 'GET /v1/account/status returns live balance' );
+		$status_url = ApiClay_WP_Test_State::$http_log[ count( ApiClay_WP_Test_State::$http_log ) - 1 ]['url'];
+		apiclay_assert( false !== strpos( $status_url, 'days=5' ), 'days query param forwarded to /v1/account/status' );
+		apiclay_assert( false !== strpos( $status_url, 'start_date=2026-12-01' ), 'ISO timestamp stripped to YYYY-MM-DD for start_date' );
 
 		$cat1 = $client->get_pricing_catalog();
 		$cat2 = $client->get_pricing_catalog();
 		apiclay_assert( ! is_wp_error( $cat1 ) && true === $cat1['data']['available'], 'GET /v1/pricing/catalog returns catalog' );
 		apiclay_assert_same( true, $cat2['cached'], 'pricing catalog cached by default' );
+		apiclay_assert_same( 2, count( $cat1['data']['options'] ), 'unfiltered catalog returns all options' );
+
+		$cat_us = $client->get_pricing_catalog( array( 'country' => 'us' ) );
+		apiclay_assert( ! is_wp_error( $cat_us ) && 1 === count( $cat_us['data']['options'] ) && 'US' === $cat_us['data']['options'][0]['country'], 'country filter narrows catalog options cleanly' );
 
 		// Server 400 error on POST /v1/import (e.g. live_url) propagates authoritatively from gateway without client-side enum throw.
 		ApiClay_WP_Test_State::$http_handler = function () {
@@ -1082,6 +1092,523 @@ apiclay_test(
 		};
 		$err_403 = $client->request( 'apiclay', 'extract', array( 'cache_ttl' => 0 ) );
 		apiclay_assert( is_wp_error( $err_403 ) && 403 === $err_403->get_error_data()['status'], 'server 403 propagates cleanly' );
+	}
+);
+
+// 14. Upstream vs ApiClay 401/402/403/429 disambiguation, binary responses, GET body rejection, and structured own-proxy settings.
+apiclay_test(
+	'Disambiguates ApiClay vs upstream errors, handles binary responses, rejects GET bodies, and validates 3-field own proxies',
+	function () {
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_err_test_key' ) );
+		$client     = new ApiClay_Client();
+		$mcp        = new ApiClay_MCP( $client );
+		$shortcodes = new ApiClay_Shortcodes( $client );
+		$settings   = new ApiClay_Settings( $client );
+
+		// Upstream 401 (no matching ApiClay code === error) is labeled apiclay_called_api_error, NOT apiclay_auth_failed.
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 401 ),
+				'body'     => json_encode( array( 'error' => 'Invalid upstream token' ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$up_401 = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+		apiclay_assert( is_wp_error( $up_401 ), 'upstream 401 is WP_Error' );
+		apiclay_assert_same( 'apiclay_called_api_error', $up_401->get_error_code(), 'upstream 401 not misattributed to ApiClay auth' );
+		apiclay_assert_same( 'upstream', $up_401->get_error_data()['source'], 'upstream 401 source is upstream' );
+
+		// Upstream 402 is labeled apiclay_called_api_error, NOT apiclay_insufficient_balance.
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 402 ),
+				'body'     => json_encode( array( 'message' => 'Vendor plan limit exceeded' ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$up_402 = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+		apiclay_assert_same( 'apiclay_called_api_error', $up_402->get_error_code(), 'upstream 402 not misattributed to ApiClay credits' );
+
+		// Real ApiClay refusal has code === error (AUTH_FAILED / INSUFFICIENT_BALANCE / RATE_LIMIT_REACHED).
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 403 ),
+				'body'     => json_encode( array( 'error' => 'AUTH_FAILED', 'code' => 'AUTH_FAILED', 'message' => 'Invalid API key' ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$own_auth = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+		apiclay_assert_same( 'apiclay_auth_failed', $own_auth->get_error_code(), 'ApiClay AUTH_FAILED identified cleanly' );
+		apiclay_assert_same( 'apiclay', $own_auth->get_error_data()['source'], 'ApiClay AUTH_FAILED source is apiclay' );
+
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 402 ),
+				'body'     => json_encode( array( 'error' => 'INSUFFICIENT_BALANCE', 'code' => 'INSUFFICIENT_BALANCE', 'message' => 'Low credits' ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$own_bal = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+		apiclay_assert_same( 'apiclay_insufficient_balance', $own_bal->get_error_code(), 'ApiClay INSUFFICIENT_BALANCE identified cleanly' );
+
+		// Non-empty body on GET/HEAD rejected in Client and MCP.
+		$get_body_err = $client->request( 'vendor', 'items', array( 'method' => 'GET', 'body' => array( 'a' => 1 ) ) );
+		apiclay_assert( is_wp_error( $get_body_err ) && 'apiclay_body_not_allowed' === $get_body_err->get_error_code(), 'Client rejects non-empty GET body' );
+		$mcp_body_err = $mcp->call_api( 'vendor', 'items', array( 'method' => 'GET', 'body' => array( 'a' => 1 ) ) );
+		apiclay_assert( is_wp_error( $mcp_body_err ) && 'apiclay_body_not_allowed' === $mcp_body_err->get_error_code(), 'MCP call_api rejects non-empty GET body' );
+		$ca_body_err = $mcp->call_as_client_app( 'app_test123', 'vendor', 'items', array( 'method' => 'GET', 'body' => array( 'a' => 1 ) ) );
+		apiclay_assert( is_wp_error( $ca_body_err ) && 'apiclay_body_not_allowed' === $ca_body_err->get_error_code(), 'MCP call_as_client_app rejects non-empty GET body' );
+
+		// Binary responses (image/png) are flagged binary=true, never cached in transients, and never garbled in shortcodes.
+		$png_calls = 0;
+		ApiClay_WP_Test_State::$http_handler = function () use ( &$png_calls ) {
+			$png_calls++;
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => "\x89PNG\r\n\x1a\nRAWBYTES",
+				'headers'  => array( 'content-type' => 'image/png' ),
+			);
+		};
+		$bin1 = $client->request( 'apiclay', 'extract', array( 'cache_ttl' => 300 ) );
+		$bin2 = $client->request( 'apiclay', 'extract', array( 'cache_ttl' => 300 ) );
+		apiclay_assert( ! is_wp_error( $bin1 ) && true === $bin1['binary'] && null === $bin1['data'], 'image/png flagged binary=true' );
+		apiclay_assert_same( 2, $png_calls, 'binary responses are not cached in WP transients' );
+
+		$bin_html = $shortcodes->render_gateway_shortcode( array( 'vendor' => 'apiclay', 'path' => 'extract', 'fallback' => 'Binary fallback' ) );
+		apiclay_assert( false === strpos( $bin_html, 'RAWBYTES' ), 'binary bytes never dumped into shortcode HTML' );
+
+		// 3-field own-proxy validation & host-match password clear guard.
+		$saved_own = $settings->sanitize_settings(
+			array(
+				'extract_proxy_mode'     => 'custom',
+				'extract_proxy_hostname' => 'proxy1.example.com:8080',
+				'extract_proxy_username' => 'alice',
+				'extract_proxy_password' => 'secret1',
+			)
+		);
+		update_option( APICLAY_OPTION_KEY, $saved_own );
+		$hdr_dec = json_decode( $client->build_extract_proxy_header(), true );
+		apiclay_assert_same( 'proxy1.example.com:8080', $hdr_dec['hostname'], 'structured own proxy hostname serialized' );
+		apiclay_assert_same( 'secret1', $hdr_dec['password'], 'structured own proxy password serialized' );
+
+		// Switching host without entering a new password clears the previous password so it cannot leak.
+		$switched = $settings->sanitize_settings(
+			array(
+				'extract_proxy_hostname' => 'proxy2.example.com:9090',
+				'extract_proxy_username' => 'bob',
+				'extract_proxy_password' => '',
+			)
+		);
+		apiclay_assert_same( 'proxy2.example.com:9090', $switched['extract_proxy_hostname'], 'new proxy host accepted' );
+		apiclay_assert_same( '', $switched['extract_proxy_password'], 'old proxy password cleared on host change' );
+
+		// Scheme in proxy host is rejected.
+		apiclay_assert( is_wp_error( ApiClay_Client::validate_proxy_host_port( 'http://proxy.example.com:8080' ) ), 'http:// scheme rejected in proxy host:port' );
+
+		// Publisher private proxy requires hostname, username, and password.
+		$publisher = new ApiClay_Publisher( $client );
+		$token     = $publisher->rotate_token();
+		$pcfg      = $publisher->get_settings();
+		$pcfg['enabled']    = true;
+		$pcfg['post_types'] = array( 'post' );
+		update_option( APICLAY_PUBLISHER_OPTION_KEY, $pcfg );
+		$missing_pass = $publisher->publish_to_apiclay(
+			array(
+				'name'                  => 'Test API',
+				'short_title'           => 'Test',
+				'version'               => '1.0',
+				'about'                 => 'Test about',
+				'category'              => 'Data',
+				'tags'                  => 'wp',
+				'pay_as_you_go_price'   => '0.01',
+				'status'                => 'private',
+				'is_active'             => false,
+				'proxy_visibility'      => 'private',
+				'custom_proxy_hostname' => 'proxy.example.com:8080',
+				'custom_proxy_username' => 'user1',
+				'custom_proxy_password' => '',
+				'publisher_token'       => $token,
+			)
+		);
+		apiclay_assert( is_wp_error( $missing_pass ) && 'apiclay_invalid_proxy' === $missing_pass->get_error_code(), 'Publisher private proxy requires password' );
+	}
+);
+
+// 15. Red-team security hardening, redirect/size/cache isolation, MCP error shapes, and live /v1/ REST companion coverage.
+apiclay_test(
+	'Enforces proxy password isolation, redirect=0, response cap, API-key cache isolation, MCP error safety, and live REST companions',
+	function () {
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_key_alpha' ) );
+		$client     = new ApiClay_Client();
+		$mcp        = new ApiClay_MCP( $client );
+		$settings   = new ApiClay_Settings( $client );
+		$shortcodes = new ApiClay_Shortcodes( $client );
+		$blocks     = new ApiClay_Blocks( $client, $shortcodes );
+
+		// 1. Proxy host validation failure must NOT overwrite previous host password or leave orphaned password.
+		$saved_a = $settings->sanitize_settings(
+			array(
+				'extract_proxy_mode'     => 'custom',
+				'extract_proxy_hostname' => 'ProxyA.Example.com:8080',
+				'extract_proxy_username' => 'alice',
+				'extract_proxy_password' => 'secretA',
+			)
+		);
+		apiclay_assert_same( 'proxya.example.com:8080', $saved_a['extract_proxy_hostname'], 'proxy hostname normalized to lowercase' );
+		update_option( APICLAY_OPTION_KEY, $saved_a );
+
+		$invalid_submit = $settings->sanitize_settings(
+			array(
+				'extract_proxy_hostname' => 'not-a-valid-host-no-port',
+				'extract_proxy_username' => 'mallory',
+				'extract_proxy_password' => 'secretB',
+			)
+		);
+		apiclay_assert_same( 'proxya.example.com:8080', $invalid_submit['extract_proxy_hostname'], 'invalid host keeps previous host' );
+		apiclay_assert_same( 'alice', $invalid_submit['extract_proxy_username'], 'invalid host keeps previous username' );
+		apiclay_assert_same( 'secretA', $invalid_submit['extract_proxy_password'], 'invalid host does not overwrite previous password' );
+
+		// Clearing hostname while submitting autofilled password must clear ALL fields (zero orphaned password).
+		$cleared_with_pw = $settings->sanitize_settings(
+			array(
+				'extract_proxy_hostname' => '',
+				'extract_proxy_username' => 'autofill-user',
+				'extract_proxy_password' => 'autofill-secret',
+			)
+		);
+		apiclay_assert_same( '', $cleared_with_pw['extract_proxy_hostname'], 'cleared hostname is empty' );
+		apiclay_assert_same( '', $cleared_with_pw['extract_proxy_username'], 'cleared username is empty' );
+		apiclay_assert_same( '', $cleared_with_pw['extract_proxy_password'], 'cleared password is empty (no orphan)' );
+
+		// 2. Gateway request enforces redirection=0, limit_response_size, and API-key cache isolation.
+		$last_req_args = null;
+		$call_count    = 0;
+		ApiClay_WP_Test_State::$http_handler = function ( $url, $args ) use ( &$last_req_args, &$call_count ) {
+			$last_req_args = $args;
+			$call_count++;
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => json_encode( array( 'call' => $call_count, 'auth' => $args['headers']['Authorization'] ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_key_alpha' ) );
+		$r1 = $client->request( 'weather', 'forecast', array( 'cache_ttl' => 300 ) );
+		apiclay_assert_same( 0, $last_req_args['redirection'], 'gateway request sets redirection=0' );
+		apiclay_assert_same( ApiClay_Client::MAX_RESPONSE_BYTES, $last_req_args['limit_response_size'], 'gateway request sets limit_response_size' );
+		apiclay_assert_same( 1, $r1['data']['call'], 'first call hits network' );
+
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_key_beta' ) );
+		$r2 = $client->request( 'weather', 'forecast', array( 'cache_ttl' => 300 ) );
+		apiclay_assert_same( 2, $r2['data']['call'], 'different API key does not reuse cached transient from old key' );
+
+		// 3. HTTP 403 without AUTH_FAILED code is not misattributed as apiclay_auth_failed.
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 403 ),
+				'body'     => json_encode( array( 'error' => 'WAF blocked request' ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$waf_403 = $client->get_account_status();
+		apiclay_assert( is_wp_error( $waf_403 ) && 'apiclay_auth_failed' !== $waf_403->get_error_code(), 'non-AUTH_FAILED 403 is not mislabeled apiclay_auth_failed' );
+
+		// 4. Pricing catalog never caches available=false and preserves global options when filtering by country.
+		$pricing_hits = 0;
+		ApiClay_WP_Test_State::$http_handler = function () use ( &$pricing_hits ) {
+			$pricing_hits++;
+			if ( 1 === $pricing_hits ) {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => json_encode( array( 'available' => false, 'message' => 'Maintenance' ) ),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			}
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => json_encode(
+					array(
+						'available' => true,
+						'options'   => array(
+							array( 'type' => 'residential', 'country' => 'US', 'price_per_gb' => 2.0 ),
+							array( 'type' => 'datacenter', 'country' => '', 'price_per_gb' => 0.4 ),
+							array( 'type' => 'isp', 'country' => 'DE', 'price_per_gb' => 1.5 ),
+						),
+					)
+				),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$p1 = $client->get_pricing_catalog();
+		$p2 = $client->get_pricing_catalog( array( 'country' => 'US' ) );
+		apiclay_assert_same( false, $p1['data']['available'], 'first pricing call returns available=false' );
+		apiclay_assert_same( 2, $pricing_hits, 'available=false response was not cached' );
+		apiclay_assert_same( 2, count( $p2['data']['options'] ), 'country filter keeps matching US option plus global option' );
+
+		// 5. Malformed percent-encoding rejected across vendor, path, and bridge_id.
+		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_vendor( 'bad%ZZvendor' ) ), 'malformed %ZZ rejected in vendor' );
+		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_path( 'items/%2' ) ), 'incomplete %2 rejected in path' );
+		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_bridge_id( 'mon_%ZZ' ) ), 'malformed %ZZ rejected in bridge_id' );
+
+		// 6. Gutenberg block ignores stale body when method is GET.
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => json_encode( array( 'temp' => '21C' ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$blk_html = $blocks->render_data_block(
+			array(
+				'mode'     => 'gateway',
+				'vendor'   => 'weather',
+				'path'     => 'now',
+				'method'   => 'GET',
+				'body'     => '{"stale":"payload"}',
+				'field'    => 'temp',
+				'cacheTtl' => 0,
+			)
+		);
+		apiclay_assert( false !== strpos( $blk_html, '21C' ), 'Gutenberg gateway block ignores stale body on GET' );
+
+		// 7. MCP flat-string error handling, api_create status merge, set_monitor_active, and strict web_origins.
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => json_encode(
+					array(
+						'jsonrpc' => '2.0',
+						'id'      => 1,
+						'result'  => array(
+							'isError'           => true,
+							'structuredContent' => array( 'error' => 'Flat error string from bridge' ),
+						),
+					)
+				),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$flat_err = $mcp->search_apis( array( 'query' => 'test' ) );
+		apiclay_assert( is_wp_error( $flat_err ) && false !== strpos( $flat_err->get_error_message(), 'Flat error string' ), 'MCP isError handles flat string error without offset hazard' );
+
+		$bad_origin = ApiClay_MCP::sanitize_web_origins( array( 'https://example.com/with-path' ) );
+		apiclay_assert( is_wp_error( $bad_origin ), 'web_origins rejects URLs containing paths' );
+		$ok_origin = ApiClay_MCP::sanitize_web_origins( array( 'https://Example.COM:8443' ) );
+		apiclay_assert_same( array( 'https://example.com:8443' ), $ok_origin, 'web_origins normalizes valid origin host' );
+
+		// 8. Live /v1/ REST companion endpoints (Async runs, Monitors, Websets, Automations, Batch extract).
+		$seen_rest = array();
+		ApiClay_WP_Test_State::$http_handler = function ( $url, $args ) use ( &$seen_rest ) {
+			$seen_rest[] = array( 'method' => $args['method'], 'url' => $url, 'headers' => $args['headers'], 'body' => isset( $args['body'] ) ? $args['body'] : null, 'limit_response_size' => isset( $args['limit_response_size'] ) ? $args['limit_response_size'] : null );
+			if ( 'POST' === $args['method'] && false !== strpos( $url, '/v1/api/apiclay/extract' ) ) {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => json_encode( array( 'url' => 'https://example.com/a', 'status' => 200, 'result' => array( 'price' => 10 ) ) ) . "\n"
+						. json_encode( array( 'url' => 'https://example.com/b', 'status' => 200, 'result' => array( 'price' => 20 ) ) ) . "\n",
+					'headers'  => array( 'content-type' => 'application/x-ndjson' ),
+				);
+			}
+			if ( 'GET' === $args['method'] && false !== strpos( $url, '/v1/monitors/mon_1/deliveries' ) ) {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => json_encode(
+						array(
+							'deliveries' => array(
+								array( 'id' => 'd1' ),
+								array( 'id' => 'd2' ),
+								array( 'id' => 'd3' ),
+							),
+						)
+					),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			}
+			if ( 'GET' === $args['method'] && false !== strpos( $url, '/v1/monitors/mon_1' ) ) {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => json_encode(
+						array(
+							'monitor_id' => 'mon_1',
+							'name'       => 'Price Watch',
+							'active'     => true,
+							'state'      => array( 'runs' => 5 ),
+							'webhook'    => array( 'url' => '', 'secret_set' => true ),
+							'target'     => array( 'vendor' => 'shop', 'path' => '/p' ),
+						)
+					),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			}
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => json_encode( array( 'ok' => true ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+
+		$batch_res = $client->extract_urls_batch(
+			array( 'https://example.com/a', 'https://example.com/b' ),
+			array( 'extract' => array( 'fields' => array( 'price' => '.price' ) ) )
+		);
+		apiclay_assert( ! is_wp_error( $batch_res ), 'extract_urls_batch succeeds' );
+		apiclay_assert( is_array( $batch_res['data'] ) && 2 === count( $batch_res['data'] ), 'NDJSON multi-URL batch parsed into 2 decoded records' );
+		apiclay_assert_same( 20, $batch_res['data'][1]['result']['price'], 'NDJSON second record decoded accurately' );
+
+		apiclay_assert( ! is_wp_error( $client->get_async_run( 'run_123' ) ), 'get_async_run succeeds' );
+		apiclay_assert( ! is_wp_error( $client->cancel_async_run( 'run_123', true ) ), 'cancel_async_run succeeds' );
+		apiclay_assert( ! is_wp_error( $client->approve_async_run( 'run_123' ) ), 'approve_async_run with default empty body succeeds' );
+		apiclay_assert( ! is_wp_error( $client->approve_async_run( 'run_123', array( 'confirm' => true ) ) ), 'approve_async_run with object body succeeds' );
+		apiclay_assert( ! is_wp_error( $client->set_monitor_active( 'mon_1', false ) ), 'set_monitor_active read-modify-write succeeds' );
+		apiclay_assert( ! is_wp_error( $client->run_monitor( 'mon_1' ) ), 'run_monitor succeeds' );
+		$deliveries_res = $client->list_monitor_deliveries( 'mon_1', array( 'limit' => 2 ) );
+		apiclay_assert( ! is_wp_error( $deliveries_res ), 'list_monitor_deliveries succeeds' );
+		apiclay_assert_same( 2, count( $deliveries_res['data']['deliveries'] ), 'list_monitor_deliveries slices deliveries client-side to limit=2' );
+		apiclay_assert( ! is_wp_error( $client->resume_webset( 'ws_1', array( 'max_cost_credits' => 2.5 ) ) ), 'resume_webset with max_cost_credits succeeds' );
+		apiclay_assert( ! is_wp_error( $client->list_automations() ), 'list_automations succeeds' );
+
+		$batch_call = $seen_rest[0];
+		$batch_body = json_decode( (string) $batch_call['body'], true );
+		apiclay_assert( isset( $batch_body['extract']['fields']['price'] ), 'extract_urls_batch sends extract spec inside JSON body' );
+		apiclay_assert( ! isset( $batch_call['headers']['X-ApiClay-Extract'] ), 'extract_urls_batch does not send ignored X-ApiClay-Extract header' );
+		apiclay_assert( false !== strpos( $seen_rest[2]['url'], 'only_approving=true' ), 'cancel_async_run forwards only_approving=true query param' );
+		apiclay_assert_same( null, $seen_rest[3]['body'], 'approve_async_run default omits body instead of sending []' );
+		apiclay_assert_same( '{"confirm":true}', $seen_rest[4]['body'], 'approve_async_run forwards non-empty JSON object body' );
+
+		$deliv_call = null;
+		foreach ( $seen_rest as $entry ) {
+			if ( false !== strpos( $entry['url'], '/deliveries' ) ) {
+				$deliv_call = $entry;
+			}
+		}
+		apiclay_assert( null !== $deliv_call && false === strpos( $deliv_call['url'], 'limit=' ), 'list_monitor_deliveries does not send ignored ?limit= query param' );
+
+		$put_mon = null;
+		foreach ( $seen_rest as $entry ) {
+			if ( 'PUT' === $entry['method'] && false !== strpos( $entry['url'], '/v1/monitors/mon_1' ) ) {
+				$put_mon = json_decode( (string) $entry['body'], true );
+			}
+		}
+		apiclay_assert( is_array( $put_mon ) && false === $put_mon['active'], 'set_monitor_active PUTs active=false' );
+		apiclay_assert( ! isset( $put_mon['state'] ) && ! isset( $put_mon['monitor_id'] ) && ! isset( $put_mon['webhook'] ), 'set_monitor_active strips read-only fields and empty webhook' );
+	}
+);
+
+// 16. Second-pass red-team regressions: /extract async rejection, limit_response_size on MCP/test_connection, CI header dedupe, HEAD binary, proxy guards.
+apiclay_test(
+	'Enforces /extract async rejection, MCP/ping response cap, case-insensitive header dedupe, HEAD caching, and proxy validation',
+	function () {
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_r2_key' ) );
+		$client   = new ApiClay_Client();
+		$mcp      = new ApiClay_MCP( $client );
+		$settings = new ApiClay_Settings( $client );
+
+		// 1. Unsupported async on /extract (GET & POST) rejected with clear error; non-object extract spec rejected.
+		$ext_async = $client->extract( 'https://example.com', array( 'async' => true ) );
+		apiclay_assert( is_wp_error( $ext_async ) && 'apiclay_async_not_supported' === $ext_async->get_error_code(), 'extract() rejects unsupported async=true' );
+		$batch_async = $client->extract_urls_batch( array( 'https://example.com' ), array( 'async' => true ) );
+		apiclay_assert( is_wp_error( $batch_async ) && 'apiclay_async_not_supported' === $batch_async->get_error_code(), 'extract_urls_batch() rejects unsupported async=true' );
+		$bad_extract_spec = $client->extract_urls_batch( array( 'https://example.com' ), array( 'extract' => 'plain string' ) );
+		apiclay_assert( is_wp_error( $bad_extract_spec ) && 'apiclay_invalid_extract_spec' === $bad_extract_spec->get_error_code(), 'extract_urls_batch() rejects non-object extract spec' );
+
+		// 2. test_connection() and ApiClay_MCP::call_tool() both enforce limit_response_size.
+		$captured = array();
+		ApiClay_WP_Test_State::$http_handler = function ( $url, $args ) use ( &$captured ) {
+			$captured[] = $args;
+			if ( false !== strpos( $url, '/v1/mcp' ) ) {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => json_encode( array( 'jsonrpc' => '2.0', 'id' => 1, 'result' => array( 'structuredContent' => array( 'results' => array() ), 'isError' => false ) ) ),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			}
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '',
+				'headers'  => array( 'content-type' => 'image/png' ),
+			);
+		};
+		$ping_res = $client->test_connection();
+		apiclay_assert( ! is_wp_error( $ping_res ), 'test_connection succeeds' );
+		apiclay_assert_same( ApiClay_Client::MAX_RESPONSE_BYTES, $captured[0]['limit_response_size'], 'test_connection sets limit_response_size' );
+		$mcp->search_apis( array( 'query' => 'weather' ) );
+		apiclay_assert_same( ApiClay_Client::MAX_RESPONSE_BYTES, $captured[1]['limit_response_size'], 'ApiClay_MCP::call_tool sets limit_response_size' );
+
+		// 3. Lowercase x-apiclay-async disables GET caching; lowercase accept/content-type deduped; proxy-authorization blocked.
+		$async_hits = 0;
+		$last_hdrs  = array();
+		ApiClay_WP_Test_State::$http_handler = function ( $url, $args ) use ( &$async_hits, &$last_hdrs ) {
+			$async_hits++;
+			$last_hdrs = $args['headers'];
+			return array(
+				'response' => array( 'code' => 202 ),
+				'body'     => json_encode( array( 'run_id' => 'run_' . $async_hits ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$a1 = $client->request(
+			'vendor',
+			'slow',
+			array(
+				'method'    => 'GET',
+				'cache_ttl' => 300,
+				'headers'   => array(
+					'x-apiclay-async'     => 'true',
+					'accept'              => 'text/plain',
+					'proxy-authorization' => 'Basic evil',
+				),
+			)
+		);
+		$a2 = $client->request(
+			'vendor',
+			'slow',
+			array(
+				'method'    => 'GET',
+				'cache_ttl' => 300,
+				'headers'   => array( 'x-apiclay-async' => 'true' ),
+			)
+		);
+		apiclay_assert_same( 2, $async_hits, 'lowercase x-apiclay-async prevents GET transient caching' );
+		apiclay_assert( ! isset( $last_hdrs['proxy-authorization'] ) && ! isset( $last_hdrs['Proxy-Authorization'] ), 'proxy-authorization stripped' );
+
+		// Verify Accept was deduplicated (only 1 accept key, not Accept + accept).
+		$client->request( 'vendor', 'slow', array( 'method' => 'POST', 'body' => 'raw', 'headers' => array( 'accept' => 'text/plain', 'content-type' => 'text/plain' ) ) );
+		$lower_keys = array_map( 'strtolower', array_keys( $last_hdrs ) );
+		apiclay_assert_same( count( $lower_keys ), count( array_unique( $lower_keys ) ), 'merged headers have zero case-insensitive duplicate keys' );
+
+		// 4. HEAD on binary Content-Type (image/png) is NOT misclassified as binary and caches cleanly.
+		$head_hits = 0;
+		ApiClay_WP_Test_State::$http_handler = function () use ( &$head_hits ) {
+			$head_hits++;
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => '',
+				'headers'  => array( 'content-type' => 'image/png' ),
+			);
+		};
+		$h1 = $client->request( 'vendor', 'img', array( 'method' => 'HEAD', 'cache_ttl' => 300 ) );
+		$h2 = $client->request( 'vendor', 'img', array( 'method' => 'HEAD', 'cache_ttl' => 300 ) );
+		apiclay_assert( ! is_wp_error( $h1 ) && false === $h1['binary'], 'HEAD on image/png is not misclassified as binary' );
+		apiclay_assert_same( 1, $head_hits, 'HEAD on image/png cached cleanly' );
+		apiclay_assert_same( true, $h2['cached'], 'second HEAD returned cached response' );
+
+		// 5. Proxy validation on build_extract_proxy_header override, ApiClay_MCP::extract_url, and legacy JSON password control chars.
+		$bad_override = $client->build_extract_proxy_header( array( 'hostname' => 'http://bad-proxy:8080' ) );
+		apiclay_assert( is_wp_error( $bad_override ), 'build_extract_proxy_header validates override hostname' );
+		$bad_mcp_host = $mcp->extract_url( array( 'url' => 'https://example.com', 'hostname' => 'bad:99999' ) );
+		apiclay_assert( is_wp_error( $bad_mcp_host ), 'ApiClay_MCP::extract_url validates hostname port' );
+		$bad_mcp_pw = $mcp->extract_url( array( 'url' => 'https://example.com', 'hostname' => 'proxy.example.com:8080', 'password' => "bad\r\npw" ) );
+		apiclay_assert( is_wp_error( $bad_mcp_pw ), 'ApiClay_MCP::extract_url rejects control chars in password' );
+
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_r2_key', 'extract_proxy_mode' => 'custom' ) );
+		$missing_custom = $mcp->extract_url( array( 'url' => 'https://example.com' ) );
+		apiclay_assert( is_wp_error( $missing_custom ) && 'apiclay_missing_custom_proxy' === $missing_custom->get_error_code(), 'ApiClay_MCP::extract_url returns error when custom proxy mode has no saved proxy' );
+
+		$bad_legacy = $settings->sanitize_settings(
+			array(
+				'extract_custom_proxy' => json_encode( array( 'hostname' => 'proxy.example.com:8080', 'password' => "bad\npw" ) ),
+			)
+		);
+		apiclay_assert_same( '', isset( $bad_legacy['extract_proxy_password'] ) ? $bad_legacy['extract_proxy_password'] : '', 'legacy extract_custom_proxy rejects control chars in password' );
 	}
 );
 

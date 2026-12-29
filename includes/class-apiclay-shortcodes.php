@@ -79,7 +79,7 @@ class ApiClay_Shortcodes {
 	}
 
 	/**
-	 * Shortcode: [apiclay vendor="..." path="..." method="GET" query="..." cache="300" field="..."]
+	 * Shortcode: [apiclay vendor="..." path="..." method="GET" query="..." body='{}' cache="300" field="..."]
 	 *
 	 * Executes server-side via ApiClay_Client so the secret API key never reaches the browser.
 	 *
@@ -93,6 +93,7 @@ class ApiClay_Shortcodes {
 				'path'     => '',
 				'method'   => 'GET',
 				'query'    => '',
+				'body'     => '',
 				'cache'    => '',
 				'field'    => '',
 				'fallback' => '',
@@ -102,7 +103,19 @@ class ApiClay_Shortcodes {
 			'apiclay'
 		);
 
-		$cache_ttl = '' === trim( (string) $atts['cache'] ) ? null : absint( $atts['cache'] );
+		$cache_ttl    = '' === trim( (string) $atts['cache'] ) ? null : absint( $atts['cache'] );
+		$request_body = null;
+		$raw_body     = trim( (string) $atts['body'] );
+		if ( '' !== $raw_body ) {
+			$decoded_body = json_decode( $raw_body, true );
+			if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded_body ) ) {
+				return $this->render_error_output(
+					new WP_Error( 'apiclay_invalid_body', __( 'Request body must be valid JSON.', 'apiclay' ) ),
+					(string) $atts['fallback']
+				);
+			}
+			$request_body = $decoded_body;
+		}
 
 		$response = $this->client->request(
 			(string) $atts['vendor'],
@@ -110,12 +123,17 @@ class ApiClay_Shortcodes {
 			array(
 				'method'    => (string) $atts['method'],
 				'query'     => (string) $atts['query'],
+				'body'      => $request_body,
 				'cache_ttl' => $cache_ttl,
 			)
 		);
 
 		if ( is_wp_error( $response ) ) {
 			return $this->render_error_output( $response, (string) $atts['fallback'] );
+		}
+
+		if ( ! empty( $response['binary'] ) ) {
+			return $this->render_binary_notice( $response, (string) $atts['fallback'] );
 		}
 
 		$value = $response['data'];
@@ -133,7 +151,7 @@ class ApiClay_Shortcodes {
 	}
 
 	/**
-	 * Shortcode: [apiclay_extract url="..." format="markdown" render="static" selector="" cache="3600"]
+	 * Shortcode: [apiclay_extract url="..." format="markdown" render="auto" selector="" cache="3600"]
 	 *
 	 * Executes server-side against /v1/api/apiclay/extract.
 	 *
@@ -145,7 +163,7 @@ class ApiClay_Shortcodes {
 			array(
 				'url'      => '',
 				'format'   => 'markdown',
-				'render'   => 'static',
+				'render'   => 'auto',
 				'selector' => '',
 				'cache'    => '3600',
 				'fallback' => '',
@@ -169,6 +187,10 @@ class ApiClay_Shortcodes {
 
 		if ( is_wp_error( $response ) ) {
 			return $this->render_error_output( $response, (string) $atts['fallback'] );
+		}
+
+		if ( ! empty( $response['binary'] ) ) {
+			return $this->render_binary_notice( $response, (string) $atts['fallback'] );
 		}
 
 		wp_enqueue_style( 'apiclay-widget' );
@@ -463,6 +485,32 @@ class ApiClay_Shortcodes {
 		);
 
 		return (string) $escaped;
+	}
+
+	/**
+	 * Render a safe notice when a shortcode receives a binary file (image, PDF, octet-stream)
+	 * instead of garbling raw bytes as inline HTML text.
+	 *
+	 * @param array  $response Gateway client response envelope.
+	 * @param string $fallback Optional visitor fallback text.
+	 * @return string
+	 */
+	private function render_binary_notice( $response, $fallback ) {
+		$raw_type = isset( $response['content_type'] ) ? trim( (string) $response['content_type'] ) : '';
+		$ctype    = '' !== $raw_type ? trim( (string) explode( ';', $raw_type )[0] ) : 'application/octet-stream';
+		$size     = isset( $response['size_bytes'] ) ? (int) $response['size_bytes'] : strlen( isset( $response['raw'] ) ? (string) $response['raw'] : '' );
+		return $this->render_error_output(
+			new WP_Error(
+				'apiclay_binary_response',
+				sprintf(
+					/* translators: 1: MIME media type, 2: size in bytes. */
+					__( 'Received a binary file response (%1$s, %2$d bytes), which cannot be rendered inline as text.', 'apiclay' ),
+					$ctype,
+					$size
+				)
+			),
+			$fallback
+		);
 	}
 
 	/**

@@ -483,3 +483,29 @@ test('createBrowserClient delegates to vendored @apiclay/web for ATTESTATION_REQ
 	assert.equal(retryAttempts, 2);
 	client3.stop();
 });
+
+test('mountWidget neutrally masks owner-only APP_PAUSED and ACCOUNT_INACTIVE errors for site visitors', async () => {
+	for (const code of ['APP_PAUSED', 'ACCOUNT_INACTIVE']) {
+		const doc = createMockDocument();
+		const container = doc.createElement('div');
+		const bodyEl = doc.createElement('div');
+		bodyEl.className = 'apiclay-widget-body';
+		container.appendChild(bodyEl);
+		container.setAttribute('data-apiclay-app-id', 'app_masked_err');
+		container.setAttribute('data-apiclay-route', 'news/headlines');
+
+		const res = await widget.mountWidget(container, {
+			document: doc,
+			fetchImpl: async (url) => {
+				if (url.endsWith('/v1/client-apps/device')) {
+					return makeJsonResponse(403, { code, message: 'Internal owner account detail' });
+				}
+				throw new Error(`Unexpected URL: ${url}`);
+			},
+			storage: createMockStorage(),
+			disableInterval: true,
+		});
+		assert.equal(res.ok, false);
+		assert.equal(bodyEl.textContent, 'Service temporarily unavailable');
+	}
+});

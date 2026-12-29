@@ -115,7 +115,7 @@ final class ApiClay_Plugin {
 	public $importer;
 
 	/**
-	 * Publisher REST bridge.
+	 * Publisher API bridge.
 	 *
 	 * @var ApiClay_Publisher
 	 */

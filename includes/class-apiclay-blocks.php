@@ -87,11 +87,12 @@ class ApiClay_Blocks {
 				'path'          => '',
 				'method'        => 'GET',
 				'query'         => '',
+				'body'          => '',
 				'field'         => '',
 				'cacheTtl'      => 300,
 				'extractUrl'    => '',
 				'extractFormat' => 'markdown',
-				'extractRender' => 'static',
+				'extractRender' => 'auto',
 				'selector'      => '',
 				'appId'         => '',
 				'widgetRoute'   => '',
@@ -152,12 +153,18 @@ class ApiClay_Blocks {
 					__( 'Configure an ApiClay vendor and path in the block settings sidebar.', 'apiclay' )
 				);
 			} else {
+				$gateway_method = strtoupper( trim( (string) $attrs['method'] ) );
+				$gateway_body   = ( 'GET' === $gateway_method || 'HEAD' === $gateway_method )
+					? ''
+					: (string) $attrs['body'];
+
 				$inner_html = $this->shortcodes->render_gateway_shortcode(
 					array(
 						'vendor'   => $vendor,
 						'path'     => $path,
-						'method'   => (string) $attrs['method'],
+						'method'   => $gateway_method,
 						'query'    => (string) $attrs['query'],
+						'body'     => $gateway_body,
 						'field'    => (string) $attrs['field'],
 						'cache'    => (string) absint( $attrs['cacheTtl'] ),
 						'fallback' => (string) $attrs['fallback'],

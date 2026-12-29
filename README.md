@@ -14,8 +14,8 @@ Most WordPress sites that display external data end up maintaining custom cURL w
 
 ## Key Features
 
-- **Server-side REST Gateway Client (`[apiclay]`):** Call any ApiClay route (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`) from WordPress with strict vendor/path validation, optional route allowlists, dot-path JSON field extraction, and configurable WordPress transient caching.
-- **Webpage Extraction (`[apiclay_extract]`):** Extract public URLs as `markdown`, `text`, `semantic_tree` (or alias `semantic`), `json`, `links`, `xhr_json`, or `page_json` using `X-ApiClay-Html`, `X-ApiClay-Render` (`static`, `auto`, `js`), optional `X-ApiClay-Html-Selector`, and required `X-Proxy-Config` (ApiClay datacenter, residential, ISP, or mobile pools, or custom proxy JSON).
+- **Server-side REST Gateway Client (`[apiclay]`):** Call any ApiClay route (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`) from WordPress with strict vendor/path validation, optional route allowlists, dot-path JSON field extraction, optional `X-ApiClay-Extract` and `X-ApiClay-Async` headers, and configurable WordPress transient caching. Also includes PHP REST companion helpers in `ApiClay_Client` for batch URL extraction, async run polling/cancellation/approval, Monitors, Websets, and Automations.
+- **Webpage Extraction (`[apiclay_extract]`):** Extract public URLs as `markdown`, `text`, `semantic_tree` (or alias `semantic`), `json`, `links`, `xhr_json`, or `page_json` using `X-ApiClay-Html`, `X-ApiClay-Render` (`auto` by default, plus `static` and `js`), optional `X-ApiClay-Html-Selector`, and required `X-Proxy-Config` (ApiClay residential, datacenter, ISP, or mobile pools, or your own proxy credentials).
 - **Browser-Safe Client App Widgets (`[apiclay_widget]`):** Load live vendor API data directly in the browser via the bundled local `@apiclay/web` SDK (`assets/js/vendor/apiclay-web.js`, zero external CDN) using a public `app_*` App ID (`/v1/client-apps/device` and `/v1/client-apps/swap`), `sessionStorage` pass caching, cross-tab pacing, clock-skew adjustment, and safe DOM rendering (`textContent` only, no `innerHTML`).
 - **Live Account Balance and Pricing Catalog:** Check your live credit balance (`/v1/account/status`) and current proxy pool rates, browser rendering fees, and CAPTCHA fees (`/v1/pricing/catalog`) for 0 credits directly in **ApiClay > Settings**.
 - **Admin MCP Studio Covering All 18 Hosted ApiClay MCP Tools:** Call all 18 ApiClay MCP tools directly from WordPress Admin over `/v1/mcp`:
@@ -95,7 +95,7 @@ Call a permitted vendor route directly from the visitor's browser using your pub
 
 Insert the **ApiClay Data** block in the WordPress Block Editor and choose one of three modes in the inspector sidebar:
 
-- **Server-Side Gateway Route:** Configure `vendor`, `path`, `method`, `query`, `field`, and `cacheTtl`.
+- **Server-Side Gateway Route:** Configure `vendor`, `path`, `method`, `query`, optional `body` (JSON on non-GET), `field`, and `cacheTtl`.
 - **URL Extraction:** Configure `extractUrl`, `extractFormat`, `extractRender`, `selector`, and `cacheTtl`.
 - **Client App Widget (Browser-Safe):** Configure an optional public `appId` override, `widgetRoute`, `widgetParams` JSON, `field`, and `widgetTitle`.
 
@@ -161,7 +161,7 @@ Successful `GET` and `HEAD` responses are cached in WordPress transients for you
 
 ### Why does URL extraction use an `X-Proxy-Config` setting?
 
-ApiClay's `/v1/api/apiclay/extract` endpoint fetches public webpages through either an ApiClay metered proxy pool (`datacenter`, `residential`, `isp`, or `mobile` with a configurable per-call byte cap) or your own proxy JSON. You can pick a pool or configure custom proxy credentials under **ApiClay > Settings**.
+ApiClay's `/v1/api/apiclay/extract` endpoint fetches public webpages through either an ApiClay metered proxy pool (`residential` by default, plus `datacenter`, `isp`, or `mobile` with a configurable per-call byte cap) or your own proxy credentials (host and port, username, and password). You can pick a pool or configure your own proxy under **ApiClay > Settings**.
 
 ### Does this plugin work without WooCommerce?
 

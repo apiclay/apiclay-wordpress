@@ -222,33 +222,110 @@ class ApiClay_Settings {
 		if ( isset( $input['extract_proxy_mode'] ) ) {
 			$mode = sanitize_key( (string) $input['extract_proxy_mode'] );
 			if ( 'none' === $mode || '' === $mode ) {
-				$output['extract_proxy_mode'] = 'apiclay_datacenter';
+				$output['extract_proxy_mode'] = 'apiclay_residential';
 			} elseif ( 'custom' === $mode || 0 === strpos( $mode, 'apiclay_' ) ) {
 				$output['extract_proxy_mode'] = $mode;
 			} else {
 				$output['extract_proxy_mode'] = 'apiclay_' . $mode;
 			}
 		} elseif ( '' === (string) $output['extract_proxy_mode'] || 'none' === (string) $output['extract_proxy_mode'] ) {
-			$output['extract_proxy_mode'] = 'apiclay_datacenter';
+			$output['extract_proxy_mode'] = 'apiclay_residential';
 		}
 
 		if ( isset( $input['extract_proxy_country'] ) ) {
-			$country = strtoupper( trim( sanitize_text_field( (string) $input['extract_proxy_country'] ) ) );
+			$country                         = strtoupper( trim( sanitize_text_field( (string) $input['extract_proxy_country'] ) ) );
 			$output['extract_proxy_country'] = preg_match( '/[\s\x00-\x1f\x7f]/', $country ) ? '' : $country;
 		}
 
 		if ( isset( $input['extract_proxy_cap_bytes'] ) ) {
-			$cap = absint( $input['extract_proxy_cap_bytes'] );
-			$output['extract_proxy_cap_bytes'] = $cap > 0 ? $cap : 2097152;
+			$cap                               = absint( $input['extract_proxy_cap_bytes'] );
+			$output['extract_proxy_cap_bytes'] = $cap > 0 ? $cap : ApiClay_Client::DEFAULT_PROXY_CAP_BYTES;
 		}
 
-		if ( isset( $input['extract_custom_proxy'] ) ) {
-			$raw_proxy = trim( (string) $input['extract_custom_proxy'] );
-			if ( '' === $raw_proxy ) {
-				if ( ! empty( $input['clear_custom_proxy'] ) ) {
-					$output['extract_custom_proxy'] = '';
+		// Structured own-proxy fields (host:port, username, password) with host-match guard
+		// and backwards-compatible migration from legacy extract_custom_proxy JSON.
+		$prev_proxy = $this->client->get_saved_custom_proxy();
+		$prev_host  = is_array( $prev_proxy ) && isset( $prev_proxy['hostname'] ) ? (string) $prev_proxy['hostname'] : '';
+		$prev_user  = is_array( $prev_proxy ) && isset( $prev_proxy['username'] ) ? (string) $prev_proxy['username'] : '';
+		$prev_pass  = is_array( $prev_proxy ) && isset( $prev_proxy['password'] ) ? (string) $prev_proxy['password'] : '';
+
+		if ( ! empty( $input['clear_custom_proxy'] ) ) {
+			$output['extract_proxy_hostname'] = '';
+			$output['extract_proxy_username'] = '';
+			$output['extract_proxy_password'] = '';
+			$output['extract_custom_proxy']   = '';
+		} elseif ( isset( $input['extract_proxy_hostname'] ) || isset( $input['extract_proxy_username'] ) || isset( $input['extract_proxy_password'] ) ) {
+			$new_host               = $prev_host;
+			$host_changed           = false;
+			$host_validation_failed = false;
+
+			if ( isset( $input['extract_proxy_hostname'] ) ) {
+				$raw_host = trim( sanitize_text_field( (string) $input['extract_proxy_hostname'] ) );
+				if ( '' === $raw_host ) {
+					$new_host     = '';
+					$host_changed = ( '' !== $prev_host );
+				} else {
+					$valid_host = ApiClay_Client::validate_proxy_host_port( $raw_host );
+					if ( is_wp_error( $valid_host ) ) {
+						$host_validation_failed = true;
+						add_settings_error(
+							APICLAY_OPTION_KEY,
+							'apiclay_invalid_custom_proxy',
+							$valid_host->get_error_message(),
+							'error'
+						);
+					} else {
+						$new_host     = $valid_host;
+						$host_changed = ( '' !== $prev_host && strtolower( $valid_host ) !== strtolower( $prev_host ) );
+					}
 				}
+			}
+
+			if ( $host_validation_failed ) {
+				// Reject invalid host without applying submitted credentials onto the previous host
+				// or storing an orphaned password when no host is configured.
+				$output['extract_proxy_hostname'] = $prev_host;
+				$output['extract_proxy_username'] = '' === $prev_host ? '' : $prev_user;
+				$output['extract_proxy_password'] = '' === $prev_host ? '' : $prev_pass;
+				$output['extract_custom_proxy']   = '';
+			} elseif ( '' === $new_host ) {
+				// No proxy host configured: clear credentials so no orphaned password is stored.
+				$output['extract_proxy_hostname'] = '';
+				$output['extract_proxy_username'] = '';
+				$output['extract_proxy_password'] = '';
+				$output['extract_custom_proxy']   = '';
 			} else {
+				$new_user = isset( $input['extract_proxy_username'] )
+					? trim( sanitize_text_field( (string) $input['extract_proxy_username'] ) )
+					: $prev_user;
+
+				$submitted_pass = isset( $input['extract_proxy_password'] ) ? (string) $input['extract_proxy_password'] : '';
+				if ( '' !== $submitted_pass && preg_match( '/[\x00-\x1f\x7f]/', $submitted_pass ) ) {
+					add_settings_error(
+						APICLAY_OPTION_KEY,
+						'apiclay_invalid_custom_proxy',
+						__( 'Proxy password must not contain control characters.', 'apiclay' ),
+						'error'
+					);
+					$new_pass = $host_changed ? '' : $prev_pass;
+				} elseif ( '' !== $submitted_pass ) {
+					$new_pass = $submitted_pass;
+				} elseif ( $host_changed ) {
+					// Never carry a saved proxy password over to a different proxy host.
+					$new_pass = '';
+				} else {
+					$new_pass = $prev_pass;
+				}
+
+				$output['extract_proxy_hostname'] = $new_host;
+				$output['extract_proxy_username'] = $new_user;
+				$output['extract_proxy_password'] = $new_pass;
+				$output['extract_custom_proxy']   = '';
+			}
+		} elseif ( isset( $input['extract_custom_proxy'] ) ) {
+			// Legacy JSON input migration path for programmatic callers.
+			$raw_proxy = trim( (string) $input['extract_custom_proxy'] );
+			if ( '' !== $raw_proxy ) {
 				$decoded = json_decode( $raw_proxy, true );
 				if ( ! is_array( $decoded ) || empty( $decoded['hostname'] ) || ! is_string( $decoded['hostname'] ) ) {
 					add_settings_error(
@@ -258,16 +335,27 @@ class ApiClay_Settings {
 						'error'
 					);
 				} else {
-					$clean_proxy = array(
-						'hostname' => sanitize_text_field( $decoded['hostname'] ),
-					);
-					if ( isset( $decoded['username'] ) && is_string( $decoded['username'] ) ) {
-						$clean_proxy['username'] = sanitize_text_field( $decoded['username'] );
+					$valid_host = ApiClay_Client::validate_proxy_host_port( $decoded['hostname'] );
+					if ( is_wp_error( $valid_host ) ) {
+						add_settings_error(
+							APICLAY_OPTION_KEY,
+							'apiclay_invalid_custom_proxy',
+							$valid_host->get_error_message(),
+							'error'
+						);
+					} elseif ( isset( $decoded['password'] ) && is_string( $decoded['password'] ) && preg_match( '/[\x00-\x1f\x7f]/', $decoded['password'] ) ) {
+						add_settings_error(
+							APICLAY_OPTION_KEY,
+							'apiclay_invalid_custom_proxy',
+							__( 'Proxy password must not contain control characters.', 'apiclay' ),
+							'error'
+						);
+					} else {
+						$output['extract_proxy_hostname'] = $valid_host;
+						$output['extract_proxy_username'] = isset( $decoded['username'] ) && is_string( $decoded['username'] ) ? trim( sanitize_text_field( $decoded['username'] ) ) : '';
+						$output['extract_proxy_password'] = isset( $decoded['password'] ) && is_string( $decoded['password'] ) ? $decoded['password'] : '';
+						$output['extract_custom_proxy']   = '';
 					}
-					if ( isset( $decoded['password'] ) && is_string( $decoded['password'] ) ) {
-						$clean_proxy['password'] = $decoded['password'];
-					}
-					$output['extract_custom_proxy'] = (string) wp_json_encode( $clean_proxy );
 				}
 			}
 		}
@@ -339,9 +427,9 @@ class ApiClay_Settings {
 				'nonce'      => wp_create_nonce( 'apiclay_admin_nonce' ),
 				'siteOrigin' => ApiClay_MCP::detect_site_origin(),
 				'i18n'       => array(
-					'testing'      => __( 'Testing connection…', 'apiclay' ),
-					'clearing'     => __( 'Clearing cache…', 'apiclay' ),
-					'working'      => __( 'Running MCP request…', 'apiclay' ),
+					'testing'      => __( 'Testing connection...', 'apiclay' ),
+					'clearing'     => __( 'Clearing cache...', 'apiclay' ),
+					'working'      => __( 'Loading...', 'apiclay' ),
 					'copied'       => __( 'Copied to clipboard!', 'apiclay' ),
 					'requestError' => __( 'Request failed. Please try again.', 'apiclay' ),
 				),
@@ -629,22 +717,28 @@ class ApiClay_Settings {
 	public function ajax_mcp_call() {
 		$this->verify_admin_mcp_request();
 
-		$vendor      = isset( $_POST['vendor'] ) ? sanitize_text_field( wp_unslash( $_POST['vendor'] ) ) : '';
-		$path        = isset( $_POST['path'] ) ? sanitize_text_field( wp_unslash( $_POST['path'] ) ) : '';
-		$method      = isset( $_POST['method'] ) ? sanitize_text_field( wp_unslash( $_POST['method'] ) ) : 'GET';
-		$query_raw   = isset( $_POST['query'] ) ? sanitize_textarea_field( wp_unslash( $_POST['query'] ) ) : '';
-		$body_raw    = isset( $_POST['body'] ) ? sanitize_textarea_field( wp_unslash( $_POST['body'] ) ) : '';
-		$headers_raw = isset( $_POST['headers'] ) ? sanitize_textarea_field( wp_unslash( $_POST['headers'] ) ) : '';
+		$vendor = isset( $_POST['vendor'] ) ? sanitize_text_field( wp_unslash( $_POST['vendor'] ) ) : '';
+		$path   = isset( $_POST['path'] ) ? sanitize_text_field( wp_unslash( $_POST['path'] ) ) : '';
+		$method = isset( $_POST['method'] ) ? sanitize_text_field( wp_unslash( $_POST['method'] ) ) : 'GET';
+		// Read raw JSON strings before strict json_decode() so valid HTML/angle brackets or percent escapes are not mangled.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$query_raw = isset( $_POST['query'] ) ? trim( (string) wp_unslash( $_POST['query'] ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$body_raw = isset( $_POST['body'] ) ? trim( (string) wp_unslash( $_POST['body'] ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$headers_raw = isset( $_POST['headers'] ) ? trim( (string) wp_unslash( $_POST['headers'] ) ) : '';
 
 		$args = array( 'method' => $method );
 
-		if ( '' !== trim( $query_raw ) ) {
+		if ( '' !== $query_raw ) {
 			$decoded_q     = json_decode( $query_raw, true );
-			$args['query'] = is_array( $decoded_q ) ? $decoded_q : $query_raw;
+			$args['query'] = ( JSON_ERROR_NONE === json_last_error() && is_array( $decoded_q ) )
+				? $decoded_q
+				: sanitize_text_field( $query_raw );
 		}
-		if ( '' !== trim( $body_raw ) ) {
+		if ( '' !== $body_raw ) {
 			$decoded_b = json_decode( $body_raw, true );
-			if ( ! ApiClay_MCP::is_json_object_array( $decoded_b ) ) {
+			if ( JSON_ERROR_NONE !== json_last_error() || ! ApiClay_MCP::is_json_object_array( $decoded_b ) ) {
 				wp_send_json_error(
 					array( 'message' => __( 'Body must be a valid JSON object.', 'apiclay' ) ),
 					400
@@ -653,9 +747,9 @@ class ApiClay_Settings {
 			}
 			$args['body'] = $decoded_b;
 		}
-		if ( '' !== trim( $headers_raw ) ) {
+		if ( '' !== $headers_raw ) {
 			$decoded_h = json_decode( $headers_raw, true );
-			if ( ! ApiClay_MCP::is_json_object_array( $decoded_h ) ) {
+			if ( JSON_ERROR_NONE !== json_last_error() || ! ApiClay_MCP::is_json_object_array( $decoded_h ) ) {
 				wp_send_json_error(
 					array( 'message' => __( 'Headers must be a valid JSON object.', 'apiclay' ) ),
 					400
@@ -676,22 +770,27 @@ class ApiClay_Settings {
 	public function ajax_mcp_client_app_call() {
 		$this->verify_admin_mcp_request();
 
-		$app_id     = isset( $_POST['app_id'] ) ? sanitize_text_field( wp_unslash( $_POST['app_id'] ) ) : '';
-		$vendor     = isset( $_POST['vendor'] ) ? sanitize_text_field( wp_unslash( $_POST['vendor'] ) ) : '';
-		$path       = isset( $_POST['path'] ) ? sanitize_text_field( wp_unslash( $_POST['path'] ) ) : '';
-		$method     = isset( $_POST['method'] ) ? sanitize_text_field( wp_unslash( $_POST['method'] ) ) : 'GET';
-		$query_raw  = isset( $_POST['query'] ) ? sanitize_textarea_field( wp_unslash( $_POST['query'] ) ) : '';
-		$body_raw   = isset( $_POST['body'] ) ? sanitize_textarea_field( wp_unslash( $_POST['body'] ) ) : '';
+		$app_id = isset( $_POST['app_id'] ) ? sanitize_text_field( wp_unslash( $_POST['app_id'] ) ) : '';
+		$vendor = isset( $_POST['vendor'] ) ? sanitize_text_field( wp_unslash( $_POST['vendor'] ) ) : '';
+		$path   = isset( $_POST['path'] ) ? sanitize_text_field( wp_unslash( $_POST['path'] ) ) : '';
+		$method = isset( $_POST['method'] ) ? sanitize_text_field( wp_unslash( $_POST['method'] ) ) : 'GET';
+		// Read raw JSON strings before strict json_decode() so valid HTML/angle brackets or percent escapes are not mangled.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$query_raw = isset( $_POST['query'] ) ? trim( (string) wp_unslash( $_POST['query'] ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$body_raw = isset( $_POST['body'] ) ? trim( (string) wp_unslash( $_POST['body'] ) ) : '';
 
 		$args = array( 'method' => $method );
 
-		if ( '' !== trim( $query_raw ) ) {
-			$decoded_q = json_decode( $query_raw, true );
-			$args['query'] = is_array( $decoded_q ) ? $decoded_q : $query_raw;
+		if ( '' !== $query_raw ) {
+			$decoded_q     = json_decode( $query_raw, true );
+			$args['query'] = ( JSON_ERROR_NONE === json_last_error() && is_array( $decoded_q ) )
+				? $decoded_q
+				: sanitize_text_field( $query_raw );
 		}
-		if ( '' !== trim( $body_raw ) ) {
+		if ( '' !== $body_raw ) {
 			$decoded_b = json_decode( $body_raw, true );
-			if ( ! ApiClay_MCP::is_json_object_array( $decoded_b ) ) {
+			if ( JSON_ERROR_NONE !== json_last_error() || ! ApiClay_MCP::is_json_object_array( $decoded_b ) ) {
 				wp_send_json_error(
 					array( 'message' => __( 'Body must be a valid JSON object.', 'apiclay' ) ),
 					400
@@ -705,7 +804,7 @@ class ApiClay_Settings {
 	}
 
 	/**
-	 * AJAX handler: Fetch live account credit balance and spend summary via GET /v1/account/status (0 credits).
+	 * AJAX handler: Fetch live account credit balance and spend summary (0 credits).
 	 *
 	 * @return void
 	 */
@@ -715,6 +814,12 @@ class ApiClay_Settings {
 		$args = array();
 		if ( isset( $_POST['tz'] ) && '' !== trim( (string) wp_unslash( $_POST['tz'] ) ) ) {
 			$args['tz'] = sanitize_text_field( wp_unslash( $_POST['tz'] ) );
+		}
+		if ( isset( $_POST['days'] ) && '' !== trim( (string) wp_unslash( $_POST['days'] ) ) ) {
+			$args['days'] = sanitize_text_field( wp_unslash( $_POST['days'] ) );
+		}
+		if ( isset( $_POST['start_date'] ) && '' !== trim( (string) wp_unslash( $_POST['start_date'] ) ) ) {
+			$args['start_date'] = sanitize_text_field( wp_unslash( $_POST['start_date'] ) );
 		}
 		if ( ! empty( $_POST['include_analytics'] ) ) {
 			$args['include_analytics'] = true;
@@ -729,14 +834,19 @@ class ApiClay_Settings {
 	}
 
 	/**
-	 * AJAX handler: Fetch live proxy pools and platform fees via GET /v1/pricing/catalog (0 credits).
+	 * AJAX handler: Fetch live proxy pools and platform fees (0 credits).
 	 *
 	 * @return void
 	 */
 	public function ajax_pricing_catalog() {
 		$this->verify_admin_mcp_request();
 
-		$result = $this->client->get_pricing_catalog( array( 'cache_ttl' => 0 ) );
+		$args = array( 'cache_ttl' => 0 );
+		if ( isset( $_POST['country'] ) && '' !== trim( (string) wp_unslash( $_POST['country'] ) ) ) {
+			$args['country'] = sanitize_text_field( wp_unslash( $_POST['country'] ) );
+		}
+
+		$result = $this->client->get_pricing_catalog( $args );
 		if ( is_wp_error( $result ) ) {
 			$this->send_mcp_json_result( $result );
 			return;
@@ -751,12 +861,14 @@ class ApiClay_Settings {
 	 * @return array|null Returns decoded array, or sends JSON 400 error and returns null.
 	 */
 	private function read_post_json_object( $field_name ) {
+		// Read raw JSON object string before strict json_decode() so valid payload characters are not mangled.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$raw = isset( $_POST[ $field_name ] ) ? trim( (string) wp_unslash( $_POST[ $field_name ] ) ) : '';
 		if ( '' === $raw ) {
 			return array();
 		}
 		$decoded = json_decode( $raw, true );
-		if ( ! ApiClay_MCP::is_json_object_array( $decoded ) ) {
+		if ( JSON_ERROR_NONE !== json_last_error() || ! ApiClay_MCP::is_json_object_array( $decoded ) ) {
 			wp_send_json_error(
 				array(
 					'message' => sprintf(
@@ -870,7 +982,7 @@ class ApiClay_Settings {
 	}
 
 	/**
-	 * AJAX handler: Extract 1..20 URLs via apiclay_extract_url (billed).
+	 * AJAX handler: Extract one or more URLs via apiclay_extract_url (billed).
 	 *
 	 * @return void
 	 */
@@ -890,6 +1002,8 @@ class ApiClay_Settings {
 	 */
 	public function ajax_mcp_import_spec() {
 		$this->verify_admin_mcp_request();
+		// Raw OpenAPI/Postman/cURL/HAR specification text forwarded verbatim to apiclay_import_spec.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$content = isset( $_POST['content'] ) ? (string) wp_unslash( $_POST['content'] ) : '';
 		$kind    = isset( $_POST['kind'] ) ? sanitize_key( wp_unslash( $_POST['kind'] ) ) : '';
 		$this->send_mcp_json_result( $this->mcp->import_spec( $content, $kind ) );
@@ -919,10 +1033,20 @@ class ApiClay_Settings {
 			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'apiclay' ) );
 		}
 
-		$settings   = $this->client->get_settings();
-		$has_key    = '' !== trim( (string) $settings['api_key'] );
-		$masked_key = $has_key ? self::mask_secret( $settings['api_key'] ) : '';
-		$has_proxy  = '' !== trim( (string) $settings['extract_custom_proxy'] );
+		$settings       = $this->client->get_settings();
+		$has_key        = '' !== trim( (string) $settings['api_key'] );
+		$masked_key     = $has_key ? self::mask_secret( $settings['api_key'] ) : '';
+		$saved_proxy    = $this->client->get_saved_custom_proxy();
+		$proxy_host     = is_array( $saved_proxy ) ? (string) $saved_proxy['hostname'] : '';
+		$proxy_user     = is_array( $saved_proxy ) ? (string) $saved_proxy['username'] : '';
+		$has_proxy_pass = is_array( $saved_proxy ) && '' !== (string) $saved_proxy['password'];
+		$has_proxy      = '' !== $proxy_host;
+
+		$current_proxy_mode = trim( (string) $settings['extract_proxy_mode'] );
+		if ( '' === $current_proxy_mode || 'none' === strtolower( $current_proxy_mode ) ) {
+			$current_proxy_mode = 'apiclay_residential';
+		}
+		$is_custom_proxy = ( 'custom' === $current_proxy_mode );
 		?>
 		<div class="wrap apiclay-admin-wrap">
 			<h1><?php esc_html_e( 'ApiClay Settings', 'apiclay' ); ?></h1>
@@ -1088,38 +1212,32 @@ class ApiClay_Settings {
 				</div>
 
 				<div class="apiclay-card">
-					<h2><?php esc_html_e( 'URL Extraction Proxy (/v1/api/apiclay/extract)', 'apiclay' ); ?></h2>
+					<h2><?php esc_html_e( 'Webpage Extraction Proxy', 'apiclay' ); ?></h2>
 					<table class="form-table" role="presentation">
 						<tr>
 							<th scope="row">
-								<label for="apiclay_extract_proxy_mode"><?php esc_html_e( 'Proxy Mode (X-Proxy-Config)', 'apiclay' ); ?></label>
+								<label for="apiclay_extract_proxy_mode"><?php esc_html_e( 'Proxy mode', 'apiclay' ); ?></label>
 							</th>
 							<td>
 								<select id="apiclay_extract_proxy_mode" name="<?php echo esc_attr( APICLAY_OPTION_KEY ); ?>[extract_proxy_mode]">
-									<?php
-									$current_proxy_mode = trim( (string) $settings['extract_proxy_mode'] );
-									if ( '' === $current_proxy_mode || 'none' === strtolower( $current_proxy_mode ) ) {
-										$current_proxy_mode = 'apiclay_datacenter';
-									}
-									?>
+									<option value="apiclay_residential" <?php selected( $current_proxy_mode, 'apiclay_residential' ); ?>><?php esc_html_e( 'ApiClay Residential Proxy Pool (recommended)', 'apiclay' ); ?></option>
 									<option value="apiclay_datacenter" <?php selected( $current_proxy_mode, 'apiclay_datacenter' ); ?>><?php esc_html_e( 'ApiClay Datacenter Proxy Pool', 'apiclay' ); ?></option>
-									<option value="apiclay_residential" <?php selected( $current_proxy_mode, 'apiclay_residential' ); ?>><?php esc_html_e( 'ApiClay Residential Proxy Pool', 'apiclay' ); ?></option>
 									<option value="apiclay_isp" <?php selected( $current_proxy_mode, 'apiclay_isp' ); ?>><?php esc_html_e( 'ApiClay ISP Proxy Pool', 'apiclay' ); ?></option>
 									<option value="apiclay_mobile" <?php selected( $current_proxy_mode, 'apiclay_mobile' ); ?>><?php esc_html_e( 'ApiClay Mobile Proxy Pool', 'apiclay' ); ?></option>
-									<option value="custom" <?php selected( $current_proxy_mode, 'custom' ); ?>><?php esc_html_e( 'Custom Proxy JSON', 'apiclay' ); ?></option>
+									<option value="custom" <?php selected( $current_proxy_mode, 'custom' ); ?>><?php esc_html_e( 'Use my own proxy', 'apiclay' ); ?></option>
 									<?php if ( ! isset( ApiClay_Client::KNOWN_PROXY_MODES[ $current_proxy_mode ] ) ) : ?>
 										<option value="<?php echo esc_attr( $current_proxy_mode ); ?>" selected><?php echo esc_html( $current_proxy_mode ); ?></option>
 									<?php endif; ?>
 								</select>
 								<p class="description">
-									<?php esc_html_e( 'ApiClay /v1/api/apiclay/extract requires X-Proxy-Config on every request. Choose an ApiClay metered proxy pool or supply your own Custom Proxy JSON.', 'apiclay' ); ?>
+									<?php esc_html_e( 'Webpage extraction requires a proxy on every request. Choose an ApiClay metered proxy pool (Residential works best on public sites) or enter your own proxy credentials.', 'apiclay' ); ?>
 								</p>
 							</td>
 						</tr>
 
-						<tr>
+						<tr class="apiclay-extract-proxy-pool-row<?php echo $is_custom_proxy ? ' apiclay-hidden' : ''; ?>">
 							<th scope="row">
-								<label for="apiclay_extract_proxy_country"><?php esc_html_e( 'Proxy Country Code (Optional)', 'apiclay' ); ?></label>
+								<label for="apiclay_extract_proxy_country"><?php esc_html_e( 'Proxy country code (optional)', 'apiclay' ); ?></label>
 							</th>
 							<td>
 								<input
@@ -1131,14 +1249,14 @@ class ApiClay_Settings {
 									placeholder="US"
 								/>
 								<p class="description">
-									<?php esc_html_e( 'Optional 2-letter ISO country code (e.g. US, GB, IN) for ApiClay proxy pools.', 'apiclay' ); ?>
+									<?php esc_html_e( 'Optional 2-letter ISO country code (for example US, GB, IN) for ApiClay proxy pools.', 'apiclay' ); ?>
 								</p>
 							</td>
 						</tr>
 
-						<tr>
+						<tr class="apiclay-extract-proxy-pool-row<?php echo $is_custom_proxy ? ' apiclay-hidden' : ''; ?>">
 							<th scope="row">
-								<label for="apiclay_extract_proxy_cap_bytes"><?php esc_html_e( 'Per-Call Proxy Data Cap (bytes)', 'apiclay' ); ?></label>
+								<label for="apiclay_extract_proxy_cap_bytes"><?php esc_html_e( 'Per-call proxy data cap (bytes)', 'apiclay' ); ?></label>
 							</th>
 							<td>
 								<input
@@ -1150,37 +1268,76 @@ class ApiClay_Settings {
 									class="regular-text"
 								/>
 								<p class="description">
-									<?php esc_html_e( 'Maximum wire bytes billed per URL extraction call (default: 2097152 = 2 MB).', 'apiclay' ); ?>
+									<?php esc_html_e( 'Maximum wire bytes billed per webpage extraction call (default: 2097152 = 2 MB).', 'apiclay' ); ?>
 								</p>
 							</td>
 						</tr>
 
-						<tr>
+						<tr class="apiclay-extract-proxy-custom-row<?php echo $is_custom_proxy ? '' : ' apiclay-hidden'; ?>">
 							<th scope="row">
-								<label for="apiclay_extract_custom_proxy"><?php esc_html_e( 'Custom Proxy JSON', 'apiclay' ); ?></label>
+								<label for="apiclay_extract_proxy_hostname"><?php esc_html_e( 'Proxy host and port', 'apiclay' ); ?></label>
+							</th>
+							<td>
+								<input
+									type="text"
+									id="apiclay_extract_proxy_hostname"
+									name="<?php echo esc_attr( APICLAY_OPTION_KEY ); ?>[extract_proxy_hostname]"
+									value="<?php echo esc_attr( $proxy_host ); ?>"
+									class="regular-text code"
+									placeholder="proxy.example.com:8080"
+								/>
+								<p class="description">
+									<?php esc_html_e( 'Enter host:port without http://. Changing the host clears any previously saved proxy password.', 'apiclay' ); ?>
+								</p>
+							</td>
+						</tr>
+
+						<tr class="apiclay-extract-proxy-custom-row<?php echo $is_custom_proxy ? '' : ' apiclay-hidden'; ?>">
+							<th scope="row">
+								<label for="apiclay_extract_proxy_username"><?php esc_html_e( 'Proxy username', 'apiclay' ); ?></label>
+							</th>
+							<td>
+								<input
+									type="text"
+									id="apiclay_extract_proxy_username"
+									name="<?php echo esc_attr( APICLAY_OPTION_KEY ); ?>[extract_proxy_username]"
+									value="<?php echo esc_attr( $proxy_user ); ?>"
+									class="regular-text"
+									autocomplete="off"
+								/>
+							</td>
+						</tr>
+
+						<tr class="apiclay-extract-proxy-custom-row<?php echo $is_custom_proxy ? '' : ' apiclay-hidden'; ?>">
+							<th scope="row">
+								<label for="apiclay_extract_proxy_password"><?php esc_html_e( 'Proxy password', 'apiclay' ); ?></label>
 							</th>
 							<td>
 								<input
 									type="password"
-									id="apiclay_extract_custom_proxy"
-									name="<?php echo esc_attr( APICLAY_OPTION_KEY ); ?>[extract_custom_proxy]"
+									id="apiclay_extract_proxy_password"
+									name="<?php echo esc_attr( APICLAY_OPTION_KEY ); ?>[extract_proxy_password]"
 									value=""
-									class="large-text code"
+									class="regular-text"
 									autocomplete="new-password"
-									placeholder='{"hostname":"proxy.example.com:8080","username":"user","password":"secret"}'
+									placeholder="<?php echo esc_attr( $has_proxy_pass ? '••••••••' : '' ); ?>"
 								/>
 								<?php if ( $has_proxy ) : ?>
 									<p class="description">
-										<span class="apiclay-badge apiclay-badge-ok"><?php esc_html_e( 'Custom proxy saved', 'apiclay' ); ?></span>
-										<?php esc_html_e( 'Leave blank to keep the saved custom proxy credentials.', 'apiclay' ); ?>
+										<?php if ( $has_proxy_pass ) : ?>
+											<span class="apiclay-badge apiclay-badge-ok"><?php esc_html_e( 'Password saved', 'apiclay' ); ?></span>
+											<?php esc_html_e( 'Leave blank to keep the saved proxy password.', 'apiclay' ); ?>
+										<?php else : ?>
+											<span class="apiclay-badge"><?php esc_html_e( 'No password saved', 'apiclay' ); ?></span>
+										<?php endif; ?>
 									</p>
 									<label class="apiclay-inline-checkbox">
 										<input type="checkbox" name="<?php echo esc_attr( APICLAY_OPTION_KEY ); ?>[clear_custom_proxy]" value="1" />
-										<?php esc_html_e( 'Clear saved custom proxy', 'apiclay' ); ?>
+										<?php esc_html_e( 'Clear saved own proxy settings', 'apiclay' ); ?>
 									</label>
 								<?php else : ?>
 									<p class="description">
-										<?php esc_html_e( 'Used only when Proxy Mode is set to "Custom Proxy JSON". Stored server-side only.', 'apiclay' ); ?>
+										<?php esc_html_e( 'Stored server-side only and never sent to visitor browsers.', 'apiclay' ); ?>
 									</p>
 								<?php endif; ?>
 							</td>
@@ -1201,12 +1358,20 @@ class ApiClay_Settings {
 			<div class="apiclay-card" id="apiclay-account-pricing">
 				<h2><?php esc_html_e( 'Live Account Balance & Pricing Catalog (0 credits)', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Inspect your live ApiClay credit balance (/v1/account/status) and current proxy pool rates, browser rendering fees, and CAPTCHA fees (/v1/pricing/catalog) without leaving WordPress.', 'apiclay' ); ?>
+					<?php esc_html_e( 'Check your current ApiClay credit balance, 30-day totals, daily spend, and live proxy pool rates, browser rendering fees, and CAPTCHA fees without leaving WordPress.', 'apiclay' ); ?>
 				</p>
 				<div class="apiclay-actions-row">
+					<label for="apiclay-account-days" class="apiclay-field-label"><?php esc_html_e( 'Days (1 to 7)', 'apiclay' ); ?></label>
+					<input type="number" id="apiclay-account-days" class="small-text" min="1" max="7" value="7" />
+					<label for="apiclay-account-start-date" class="apiclay-field-label"><?php esc_html_e( 'Start date (optional)', 'apiclay' ); ?></label>
+					<input type="date" id="apiclay-account-start-date" class="regular-text" />
 					<button type="button" class="button button-secondary" id="apiclay-account-status-btn">
 						<?php esc_html_e( 'Refresh Account Balance', 'apiclay' ); ?>
 					</button>
+				</div>
+				<div class="apiclay-actions-row">
+					<label for="apiclay-pricing-country" class="apiclay-field-label"><?php esc_html_e( 'Proxy country filter (optional)', 'apiclay' ); ?></label>
+					<input type="text" id="apiclay-pricing-country" class="small-text" placeholder="US" />
 					<button type="button" class="button button-secondary" id="apiclay-pricing-catalog-btn">
 						<?php esc_html_e( 'Load Live Pricing Catalog', 'apiclay' ); ?>
 					</button>
@@ -1217,14 +1382,15 @@ class ApiClay_Settings {
 			</div>
 
 			<div class="apiclay-card" id="apiclay-mcp-studio">
-				<h2><?php esc_html_e( 'API Discovery, 1-Click Client Apps & MCP Studio (18 Tools)', 'apiclay' ); ?></h2>
+				<h2><?php esc_html_e( 'API Discovery, 1-Click Client Apps & MCP Studio', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Search the ApiClay catalog, inspect routes and pricing, provision domain-locked Web Client Apps, and manage Monitors, Websets, URL extraction, and Spec Imports via ApiClay MCP (/v1/mcp).', 'apiclay' ); ?>
+					<?php esc_html_e( 'Search the ApiClay catalog, inspect routes and pricing, provision domain-locked Web Client Apps, test API calls, and view Monitors and Websets directly inside WordPress.', 'apiclay' ); ?>
 				</p>
 
 				<div class="apiclay-mcp-section">
 					<h3><?php esc_html_e( '1. Search Marketplace APIs (0 credits)', 'apiclay' ); ?></h3>
 					<div class="apiclay-actions-row">
+						<label for="apiclay-mcp-search-query" class="screen-reader-text"><?php esc_html_e( 'Search marketplace APIs', 'apiclay' ); ?></label>
 						<input type="text" id="apiclay-mcp-search-query" class="regular-text" placeholder="<?php esc_attr_e( 'e.g. weather, recipes, finance, news', 'apiclay' ); ?>" />
 						<button type="button" class="button button-secondary" id="apiclay-mcp-search-btn">
 							<?php esc_html_e( 'Search APIs', 'apiclay' ); ?>
@@ -1293,32 +1459,69 @@ class ApiClay_Settings {
 				</div>
 
 				<div class="apiclay-mcp-section">
-					<h3><?php esc_html_e( '3. Test-Call API or Client App via MCP (Billed)', 'apiclay' ); ?></h3>
-					<p class="description"><?php esc_html_e( 'Run apiclay_client_app_call with your Client App permission group and limits enforced, or run apiclay_call_api directly with your server-side API key (billed to your ApiClay account; failed calls are refunded).', 'apiclay' ); ?></p>
+					<h3><?php esc_html_e( '3. Test-Call an API Route or Client App (Uses Credits)', 'apiclay' ); ?></h3>
+					<p class="description"><?php esc_html_e( 'Test a route with your Client App permissions and limits enforced, or call a route directly with your server-side API key. Successful calls use credits; failed calls are refunded.', 'apiclay' ); ?></p>
+					<table class="form-table" role="presentation">
+						<tr>
+							<th scope="row"><label for="apiclay-mcp-call-app-id"><?php esc_html_e( 'Client App ID (for Client App test)', 'apiclay' ); ?></label></th>
+							<td>
+								<input type="text" id="apiclay-mcp-call-app-id" class="regular-text" value="<?php echo esc_attr( $settings['client_app_id'] ); ?>" placeholder="app_..." />
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="apiclay-mcp-call-vendor"><?php esc_html_e( 'Vendor username', 'apiclay' ); ?></label></th>
+							<td>
+								<input type="text" id="apiclay-mcp-call-vendor" class="regular-text" placeholder="recipeapi" />
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="apiclay-mcp-call-path"><?php esc_html_e( 'Route path', 'apiclay' ); ?></label></th>
+							<td>
+								<input type="text" id="apiclay-mcp-call-path" class="regular-text" placeholder="/search" />
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="apiclay-mcp-call-method"><?php esc_html_e( 'HTTP method', 'apiclay' ); ?></label></th>
+							<td>
+								<select id="apiclay-mcp-call-method">
+									<option value="GET">GET</option>
+									<option value="POST">POST</option>
+									<option value="PUT">PUT</option>
+									<option value="PATCH">PATCH</option>
+									<option value="DELETE">DELETE</option>
+								</select>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="apiclay-mcp-call-query"><?php esc_html_e( 'Query parameters (JSON or key=value)', 'apiclay' ); ?></label></th>
+							<td>
+								<input type="text" id="apiclay-mcp-call-query" class="large-text code" placeholder='{"q":"paneer"}' />
+							</td>
+						</tr>
+						<tr id="apiclay-mcp-call-body-row" class="apiclay-hidden">
+							<th scope="row"><label for="apiclay-mcp-call-body"><?php esc_html_e( 'Request body (JSON)', 'apiclay' ); ?></label></th>
+							<td>
+								<textarea id="apiclay-mcp-call-body" rows="3" class="large-text code" placeholder='{"key":"value"}'></textarea>
+								<p class="description"><?php esc_html_e( 'Optional JSON object for POST, PUT, PATCH, or DELETE calls. Leave empty for GET requests.', 'apiclay' ); ?></p>
+							</td>
+						</tr>
+					</table>
 					<div class="apiclay-actions-row">
-						<input type="text" id="apiclay-mcp-call-app-id" class="regular-text" value="<?php echo esc_attr( $settings['client_app_id'] ); ?>" placeholder="app_..." />
-						<input type="text" id="apiclay-mcp-call-vendor" class="small-text" placeholder="vendor" />
-						<input type="text" id="apiclay-mcp-call-path" class="regular-text" placeholder="/search" />
-						<select id="apiclay-mcp-call-method">
-							<option value="GET">GET</option>
-							<option value="POST">POST</option>
-						</select>
-						<input type="text" id="apiclay-mcp-call-query" class="regular-text code" placeholder='{"q":"paneer"}' />
 						<button type="button" class="button button-secondary" id="apiclay-mcp-call-btn">
-							<?php esc_html_e( 'Test as Client App (Billed)', 'apiclay' ); ?>
+							<?php esc_html_e( 'Test as Client App (Uses Credits)', 'apiclay' ); ?>
 						</button>
 						<button type="button" class="button button-secondary" id="apiclay-mcp-direct-call-btn">
-							<?php esc_html_e( 'Direct MCP Call (Billed)', 'apiclay' ); ?>
+							<?php esc_html_e( 'Direct API Call (Uses Credits)', 'apiclay' ); ?>
 						</button>
+						<span id="apiclay-mcp-call-status" class="apiclay-status-text" role="status" aria-live="polite"></span>
 					</div>
-					<span id="apiclay-mcp-call-status" class="apiclay-status-text" role="status" aria-live="polite"></span>
 					<div id="apiclay-mcp-call-output" class="apiclay-mcp-results"></div>
 				</div>
 
 				<div class="apiclay-mcp-section">
-					<h3><?php esc_html_e( '4. Monitors, Websets & Automation MCP Tools', 'apiclay' ); ?></h3>
+					<h3><?php esc_html_e( '4. Monitors & Websets (0 credits)', 'apiclay' ); ?></h3>
 					<p class="description">
-						<?php esc_html_e( 'List scheduled route monitors (apiclay_monitor_list) and batch websets (apiclay_webset_status) for 0 credits, or inspect results directly inside WordPress.', 'apiclay' ); ?>
+						<?php esc_html_e( 'View your scheduled route monitors and batch websets for 0 credits directly inside WordPress.', 'apiclay' ); ?>
 					</p>
 					<div class="apiclay-actions-row">
 						<button type="button" class="button button-secondary" id="apiclay-mcp-monitors-btn">
@@ -1327,9 +1530,9 @@ class ApiClay_Settings {
 						<button type="button" class="button button-secondary" id="apiclay-mcp-websets-btn">
 							<?php esc_html_e( 'Load Websets (0 credits)', 'apiclay' ); ?>
 						</button>
-						<span id="apiclay-mcp-v2-status" class="apiclay-status-text" role="status" aria-live="polite"></span>
+						<span id="apiclay-mcp-automation-status" class="apiclay-status-text" role="status" aria-live="polite"></span>
 					</div>
-					<div id="apiclay-mcp-v2-output" class="apiclay-mcp-results"></div>
+					<div id="apiclay-mcp-automation-output" class="apiclay-mcp-results"></div>
 				</div>
 			</div>
 		</div>

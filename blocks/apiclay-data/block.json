@@ -35,6 +35,10 @@
 			"type": "string",
 			"default": ""
 		},
+		"body": {
+			"type": "string",
+			"default": ""
+		},
 		"field": {
 			"type": "string",
 			"default": ""
@@ -53,7 +57,7 @@
 		},
 		"extractRender": {
 			"type": "string",
-			"default": "static"
+			"default": "auto"
 		},
 		"selector": {
 			"type": "string",

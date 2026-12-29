@@ -353,20 +353,34 @@ class ApiClay_Publisher {
 	}
 
 	/**
+	 * Build a fresh plaintext token alongside its SHA-256 hash and display prefix without writing options.
+	 *
+	 * @return array{token:string,hash:string,prefix:string}
+	 */
+	private function generate_token_material() {
+		$random_hex = bin2hex( random_bytes( 24 ) );
+		$token      = 'acpub_' . $random_hex;
+		return array(
+			'token'  => $token,
+			'hash'   => hash( 'sha256', $token ),
+			'prefix' => substr( $token, 0, 12 ) . '••••••••',
+		);
+	}
+
+	/**
 	 * Generate and persist a new publisher token (SHA-256 hash stored; raw token returned once).
 	 *
 	 * @return string Newly generated plaintext token.
 	 */
 	public function rotate_token() {
-		$random_hex = bin2hex( random_bytes( 24 ) );
-		$token      = 'acpub_' . $random_hex;
-		$settings   = $this->get_settings();
+		$material = $this->generate_token_material();
+		$settings = $this->get_settings();
 
-		$settings['token_hash']   = hash( 'sha256', $token );
-		$settings['token_prefix'] = substr( $token, 0, 12 ) . '••••••••';
+		$settings['token_hash']   = $material['hash'];
+		$settings['token_prefix'] = $material['prefix'];
 
 		update_option( APICLAY_PUBLISHER_OPTION_KEY, $settings, false );
-		return $token;
+		return $material['token'];
 	}
 
 	/**
@@ -393,13 +407,19 @@ class ApiClay_Publisher {
 					'pay_as_you_go_price' => isset( $_POST['apiclay_listing_price'] ) ? sanitize_text_field( wp_unslash( $_POST['apiclay_listing_price'] ) ) : '0.01',
 					'status'              => isset( $_POST['apiclay_listing_status'] ) ? sanitize_key( wp_unslash( $_POST['apiclay_listing_status'] ) ) : '',
 					'is_active'           => ( '1' === $is_active_raw || 'true' === $is_active_raw ),
-					'proxy_visibility'    => isset( $_POST['apiclay_listing_proxy_visibility'] ) ? sanitize_key( wp_unslash( $_POST['apiclay_listing_proxy_visibility'] ) ) : 'public',
-					'proxy_type'          => isset( $_POST['apiclay_listing_proxy_type'] ) ? sanitize_key( wp_unslash( $_POST['apiclay_listing_proxy_type'] ) ) : 'datacenter',
-					'proxy_country'       => isset( $_POST['apiclay_listing_proxy_country'] ) ? sanitize_text_field( wp_unslash( $_POST['apiclay_listing_proxy_country'] ) ) : '',
-					'proxy_cap_bytes'     => isset( $_POST['apiclay_listing_proxy_cap_bytes'] ) ? absint( wp_unslash( $_POST['apiclay_listing_proxy_cap_bytes'] ) ) : 2097152,
-					'custom_proxy'        => isset( $_POST['apiclay_listing_custom_proxy'] ) ? trim( (string) wp_unslash( $_POST['apiclay_listing_custom_proxy'] ) ) : '',
-					'publisher_token'     => isset( $_POST['apiclay_listing_publisher_token'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['apiclay_listing_publisher_token'] ) ) ) : '',
-					'rotate_token'        => ! empty( $_POST['apiclay_listing_rotate_token'] ),
+					'proxy_visibility'      => isset( $_POST['apiclay_listing_proxy_visibility'] ) ? sanitize_key( wp_unslash( $_POST['apiclay_listing_proxy_visibility'] ) ) : 'public',
+					'proxy_type'            => isset( $_POST['apiclay_listing_proxy_type'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['apiclay_listing_proxy_type'] ) ) ) : 'residential',
+					'proxy_country'         => isset( $_POST['apiclay_listing_proxy_country'] ) ? sanitize_text_field( wp_unslash( $_POST['apiclay_listing_proxy_country'] ) ) : '',
+					'proxy_cap_bytes'       => isset( $_POST['apiclay_listing_proxy_cap_bytes'] ) ? absint( wp_unslash( $_POST['apiclay_listing_proxy_cap_bytes'] ) ) : ApiClay_Client::DEFAULT_PROXY_CAP_BYTES,
+					'custom_proxy_hostname' => isset( $_POST['apiclay_listing_proxy_hostname'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['apiclay_listing_proxy_hostname'] ) ) ) : '',
+					'custom_proxy_username' => isset( $_POST['apiclay_listing_proxy_username'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['apiclay_listing_proxy_username'] ) ) ) : '',
+					// Preserve raw proxy password (validated for control characters in publish_to_apiclay) and raw legacy proxy JSON (decoded via json_decode).
+					// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+					'custom_proxy_password' => isset( $_POST['apiclay_listing_proxy_password'] ) ? (string) wp_unslash( $_POST['apiclay_listing_proxy_password'] ) : '',
+					// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+					'custom_proxy'          => isset( $_POST['apiclay_listing_custom_proxy'] ) ? trim( (string) wp_unslash( $_POST['apiclay_listing_custom_proxy'] ) ) : '',
+					'publisher_token'       => isset( $_POST['apiclay_listing_publisher_token'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['apiclay_listing_publisher_token'] ) ) ) : '',
+					'rotate_token'          => ! empty( $_POST['apiclay_listing_rotate_token'] ),
 				)
 			);
 
@@ -972,17 +992,17 @@ class ApiClay_Publisher {
 		}
 
 		if ( 'apiclay' === $vis ) {
-			$ptype = isset( $input['proxy_type'] ) ? trim( (string) $input['proxy_type'] ) : 'datacenter';
+			$ptype = isset( $input['proxy_type'] ) ? trim( (string) $input['proxy_type'] ) : 'residential';
 			if ( '' === $ptype ) {
-				$ptype = 'datacenter';
+				$ptype = 'residential';
 			} elseif ( preg_match( '/[\x00-\x1f\x7f]/', $ptype ) ) {
-				return new WP_Error( 'apiclay_invalid_proxy', __( 'ApiClay route proxy type must not contain control characters.', 'apiclay' ) );
+				return new WP_Error( 'apiclay_invalid_proxy', __( 'ApiClay route proxy pool must not contain control characters.', 'apiclay' ) );
 			}
-			$cap  = isset( $input['proxy_cap_bytes'] ) ? absint( $input['proxy_cap_bytes'] ) : 2097152;
+			$cap  = isset( $input['proxy_cap_bytes'] ) ? absint( $input['proxy_cap_bytes'] ) : ApiClay_Client::DEFAULT_PROXY_CAP_BYTES;
 			$spec = array(
 				'visibility' => 'apiclay',
 				'type'       => $ptype,
-				'cap_bytes'  => $cap > 0 ? $cap : 2097152,
+				'cap_bytes'  => $cap > 0 ? $cap : ApiClay_Client::DEFAULT_PROXY_CAP_BYTES,
 			);
 			$country = isset( $input['proxy_country'] ) ? strtoupper( trim( (string) $input['proxy_country'] ) ) : '';
 			if ( '' !== $country && ! preg_match( '/[\x00-\x20\x7f]/', $country ) ) {
@@ -992,21 +1012,41 @@ class ApiClay_Publisher {
 		}
 
 		if ( 'private' === $vis ) {
-			$raw = isset( $input['custom_proxy'] ) ? trim( (string) $input['custom_proxy'] ) : '';
-			$dec = '' !== $raw ? json_decode( $raw, true ) : null;
-			if ( ! is_array( $dec ) || empty( $dec['hostname'] ) || ! is_string( $dec['hostname'] ) ) {
-				return new WP_Error( 'apiclay_invalid_proxy', __( 'Private route proxy requires valid JSON containing a "hostname" field.', 'apiclay' ) );
+			$hostname = isset( $input['custom_proxy_hostname'] ) ? trim( (string) $input['custom_proxy_hostname'] ) : '';
+			$username = isset( $input['custom_proxy_username'] ) ? trim( (string) $input['custom_proxy_username'] ) : '';
+			$password = isset( $input['custom_proxy_password'] ) ? (string) $input['custom_proxy_password'] : '';
+
+			// Backwards-compatible fallback if a programmatic caller passed legacy JSON in custom_proxy.
+			if ( '' === $hostname && isset( $input['custom_proxy'] ) && '' !== trim( (string) $input['custom_proxy'] ) ) {
+				$dec = json_decode( trim( (string) $input['custom_proxy'] ), true );
+				if ( is_array( $dec ) ) {
+					$hostname = isset( $dec['hostname'] ) && is_string( $dec['hostname'] ) ? trim( $dec['hostname'] ) : '';
+					$username = isset( $dec['username'] ) && is_string( $dec['username'] ) ? trim( $dec['username'] ) : '';
+					$password = isset( $dec['password'] ) && is_string( $dec['password'] ) ? $dec['password'] : '';
+				}
 			}
-			$val = array( 'hostname' => sanitize_text_field( $dec['hostname'] ) );
-			if ( ! empty( $dec['username'] ) && is_string( $dec['username'] ) ) {
-				$val['username'] = sanitize_text_field( $dec['username'] );
+
+			$valid_host = ApiClay_Client::validate_proxy_host_port( $hostname );
+			if ( is_wp_error( $valid_host ) ) {
+				return $valid_host;
 			}
-			if ( ! empty( $dec['password'] ) && is_string( $dec['password'] ) ) {
-				$val['password'] = $dec['password'];
+			if ( '' === $username ) {
+				return new WP_Error( 'apiclay_invalid_proxy', __( 'Private route proxy requires a proxy username.', 'apiclay' ) );
 			}
+			if ( '' === trim( $password ) ) {
+				return new WP_Error( 'apiclay_invalid_proxy', __( 'Private route proxy requires a proxy password.', 'apiclay' ) );
+			}
+			if ( preg_match( '/[\x00-\x1f\x7f]/', $username ) || preg_match( '/[\x00-\x1f\x7f]/', $password ) ) {
+				return new WP_Error( 'apiclay_invalid_proxy', __( 'Private route proxy credentials must not contain control characters.', 'apiclay' ) );
+			}
+
 			return array(
 				'visibility' => 'private',
-				'value'      => $val,
+				'value'      => array(
+					'hostname' => $valid_host,
+					'username' => sanitize_text_field( $username ),
+					'password' => $password,
+				),
 			);
 		}
 
@@ -1131,25 +1171,18 @@ class ApiClay_Publisher {
 			? $import_resp['data']['drafts']
 			: array();
 
-		$prev_token_hash   = isset( $settings['token_hash'] ) ? (string) $settings['token_hash'] : '';
-		$prev_token_prefix = isset( $settings['token_prefix'] ) ? (string) $settings['token_prefix'] : '';
-		$token_rotated     = false;
-
+		// Generate candidate token in memory and persist ONLY after POST /v1/apis succeeds,
+		// avoiding any transient 401 race window for active buyers while publishing is in flight.
+		$candidate_material = null;
 		if ( $will_rotate ) {
-			$active_token  = $this->rotate_token();
-			$token_rotated = true;
+			$candidate_material = $this->generate_token_material();
+			$active_token       = $candidate_material['token'];
 		} else {
 			$active_token = $provided_token;
 		}
 
 		$routes = $this->build_custom_http_routes_from_drafts( $drafts, $active_token, $proxy_spec );
 		if ( is_wp_error( $routes ) ) {
-			if ( $token_rotated ) {
-				$rollback                 = $this->get_settings();
-				$rollback['token_hash']   = $prev_token_hash;
-				$rollback['token_prefix'] = $prev_token_prefix;
-				update_option( APICLAY_PUBLISHER_OPTION_KEY, $rollback, false );
-			}
 			return $routes;
 		}
 
@@ -1169,17 +1202,17 @@ class ApiClay_Publisher {
 
 		$create_resp = $this->client->create_api_listing( $listing_payload );
 		if ( is_wp_error( $create_resp ) ) {
-			if ( $token_rotated ) {
-				$rollback                 = $this->get_settings();
-				$rollback['token_hash']   = $prev_token_hash;
-				$rollback['token_prefix'] = $prev_token_prefix;
-				update_option( APICLAY_PUBLISHER_OPTION_KEY, $rollback, false );
-			}
 			return $create_resp;
 		}
 
-		if ( $token_rotated ) {
-			$this->newly_generated_token = $active_token;
+		$token_rotated = false;
+		if ( is_array( $candidate_material ) ) {
+			$updated                 = $this->get_settings();
+			$updated['token_hash']   = $candidate_material['hash'];
+			$updated['token_prefix'] = $candidate_material['prefix'];
+			update_option( APICLAY_PUBLISHER_OPTION_KEY, $updated, false );
+			$this->newly_generated_token = $candidate_material['token'];
+			$token_rotated               = true;
 		}
 
 		return array(
@@ -1267,6 +1300,19 @@ class ApiClay_Publisher {
 							<code><?php echo esc_html( (string) $this->publish_result['data']['username'] ); ?></code>
 						<?php endif; ?>
 					</p>
+					<?php if ( is_array( $this->publish_result['data'] ) && ! empty( $this->publish_result['data']['warnings'] ) && is_array( $this->publish_result['data']['warnings'] ) ) : ?>
+						<p><strong><?php esc_html_e( 'ApiClay warnings:', 'apiclay' ); ?></strong></p>
+						<ul class="apiclay-mcp-list">
+							<?php foreach ( $this->publish_result['data']['warnings'] as $warning_item ) : ?>
+								<?php
+								$warn_text = is_string( $warning_item )
+									? $warning_item
+									: ( is_array( $warning_item ) && ! empty( $warning_item['message'] ) ? (string) $warning_item['message'] : (string) wp_json_encode( $warning_item ) );
+								?>
+								<li><?php echo esc_html( $warn_text ); ?></li>
+							<?php endforeach; ?>
+						</ul>
+					<?php endif; ?>
 				</div>
 			<?php endif; ?>
 
@@ -1373,7 +1419,7 @@ class ApiClay_Publisher {
 			<div class="apiclay-card">
 				<h2><?php esc_html_e( '3. One-Click Publish to ApiClay Marketplace', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Send your generated OpenAPI 3.0.3 schema directly to POST /v1/import and create a Custom HTTP API listing via POST /v1/apis with your WordPress Publisher Bearer token sealed privately on every route.', 'apiclay' ); ?>
+					<?php esc_html_e( 'Import your generated OpenAPI 3.0.3 schema directly into ApiClay and create a Custom HTTP API listing with your WordPress Publisher Bearer token sealed privately on every route.', 'apiclay' ); ?>
 				</p>
 				<form method="post" action="">
 					<?php wp_nonce_field( 'apiclay_publisher_publish', 'apiclay_publisher_publish_nonce' ); ?>
@@ -1399,8 +1445,8 @@ class ApiClay_Publisher {
 						<tr>
 							<th scope="row"><label for="apiclay_listing_category"><?php esc_html_e( 'Category', 'apiclay' ); ?></label></th>
 							<td>
-								<input type="text" id="apiclay_listing_category" name="apiclay_listing_category" class="regular-text" required value="Data" placeholder="Data, Ecommerce, Business" />
-								<p class="description"><?php esc_html_e( 'Use an existing ApiClay marketplace category (check ApiClay > Settings search results).', 'apiclay' ); ?></p>
+								<input type="text" id="apiclay_listing_category" name="apiclay_listing_category" class="regular-text" required value="" placeholder="Business, Data, Ecommerce" />
+								<p class="description"><?php esc_html_e( 'Enter an existing ApiClay marketplace category (check categories in ApiClay > Settings search results).', 'apiclay' ); ?></p>
 							</td>
 						</tr>
 						<tr>
@@ -1434,8 +1480,8 @@ class ApiClay_Publisher {
 							<th scope="row"><label for="apiclay_listing_is_active"><?php esc_html_e( 'Initial State', 'apiclay' ); ?></label></th>
 							<td>
 								<select id="apiclay_listing_is_active" name="apiclay_listing_is_active" required>
-									<option value="0" selected><?php esc_html_e( 'Save Draft (is_active = false; review in ApiClay Dashboard before turning on)', 'apiclay' ); ?></option>
-									<option value="1"><?php esc_html_e( 'Publish Immediately (is_active = true)', 'apiclay' ); ?></option>
+									<option value="0" selected><?php esc_html_e( 'Save as draft (review in ApiClay Dashboard before turning on)', 'apiclay' ); ?></option>
+									<option value="1"><?php esc_html_e( 'Publish immediately', 'apiclay' ); ?></option>
 								</select>
 							</td>
 						</tr>
@@ -1443,24 +1489,52 @@ class ApiClay_Publisher {
 							<th scope="row"><label for="apiclay_listing_proxy_visibility"><?php esc_html_e( 'Route Proxy Policy', 'apiclay' ); ?></label></th>
 							<td>
 								<select id="apiclay_listing_proxy_visibility" name="apiclay_listing_proxy_visibility">
-									<option value="public" selected><?php esc_html_e( 'Buyer brings own proxy (visibility: public)', 'apiclay' ); ?></option>
-									<option value="apiclay"><?php esc_html_e( 'ApiClay metered proxy pool (visibility: apiclay)', 'apiclay' ); ?></option>
-									<option value="private"><?php esc_html_e( 'Custom private proxy JSON (visibility: private)', 'apiclay' ); ?></option>
+									<option value="public" selected><?php esc_html_e( 'Buyer brings their own proxy', 'apiclay' ); ?></option>
+									<option value="apiclay"><?php esc_html_e( 'ApiClay metered proxy pool', 'apiclay' ); ?></option>
+									<option value="private"><?php esc_html_e( 'Your own private proxy', 'apiclay' ); ?></option>
 								</select>
-								<p class="description"><?php esc_html_e( 'Required on every Custom HTTP API route. Optional pool/custom fields below apply only if you pick apiclay or private.', 'apiclay' ); ?></p>
-								<p>
-									<select name="apiclay_listing_proxy_type" aria-label="<?php esc_attr_e( 'ApiClay proxy type', 'apiclay' ); ?>">
-										<option value="datacenter"><?php esc_html_e( 'datacenter', 'apiclay' ); ?></option>
-										<option value="residential"><?php esc_html_e( 'residential', 'apiclay' ); ?></option>
-										<option value="isp"><?php esc_html_e( 'isp', 'apiclay' ); ?></option>
-										<option value="mobile"><?php esc_html_e( 'mobile', 'apiclay' ); ?></option>
-									</select>
-									<input type="text" name="apiclay_listing_proxy_country" class="small-text" maxlength="2" placeholder="US" aria-label="<?php esc_attr_e( 'Proxy country', 'apiclay' ); ?>" />
-									<input type="number" name="apiclay_listing_proxy_cap_bytes" class="small-text" min="65536" value="2097152" aria-label="<?php esc_attr_e( 'Proxy cap bytes', 'apiclay' ); ?>" />
-								</p>
-								<p>
-									<input type="password" name="apiclay_listing_custom_proxy" class="large-text code" autocomplete="new-password" placeholder='{"hostname":"proxy.example.com:8080","username":"user","password":"secret"}' aria-label="<?php esc_attr_e( 'Custom private proxy JSON', 'apiclay' ); ?>" />
-								</p>
+								<p class="description"><?php esc_html_e( 'Required on every Custom HTTP API route. Additional settings appear below when choosing an ApiClay pool or your own private proxy.', 'apiclay' ); ?></p>
+
+								<div id="apiclay-publisher-proxy-apiclay" class="apiclay-proxy-subfields apiclay-hidden">
+									<div class="apiclay-field-group">
+										<label for="apiclay_listing_proxy_type"><?php esc_html_e( 'Proxy pool type', 'apiclay' ); ?></label>
+										<input type="text" id="apiclay_listing_proxy_type" name="apiclay_listing_proxy_type" class="regular-text" list="apiclay-publisher-proxy-pools" value="residential" placeholder="residential" />
+										<datalist id="apiclay-publisher-proxy-pools">
+											<option value="residential"></option>
+											<option value="datacenter"></option>
+											<option value="isp"></option>
+											<option value="mobile"></option>
+										</datalist>
+										<button type="button" class="button button-small" id="apiclay-publisher-load-pools-btn">
+											<?php esc_html_e( 'Load live pools', 'apiclay' ); ?>
+										</button>
+										<span id="apiclay-publisher-pools-status" class="apiclay-status-text" role="status" aria-live="polite"></span>
+									</div>
+									<div class="apiclay-field-group">
+										<label for="apiclay_listing_proxy_country"><?php esc_html_e( 'Proxy country (optional)', 'apiclay' ); ?></label>
+										<input type="text" id="apiclay_listing_proxy_country" name="apiclay_listing_proxy_country" class="small-text" placeholder="US" />
+									</div>
+									<div class="apiclay-field-group">
+										<label for="apiclay_listing_proxy_cap_bytes"><?php esc_html_e( 'Per-call data cap (bytes)', 'apiclay' ); ?></label>
+										<input type="number" id="apiclay_listing_proxy_cap_bytes" name="apiclay_listing_proxy_cap_bytes" class="regular-text" min="1" value="<?php echo esc_attr( (string) ApiClay_Client::DEFAULT_PROXY_CAP_BYTES ); ?>" />
+									</div>
+								</div>
+
+								<div id="apiclay-publisher-proxy-private" class="apiclay-proxy-subfields apiclay-hidden">
+									<div class="apiclay-field-group">
+										<label for="apiclay_listing_proxy_hostname"><?php esc_html_e( 'Proxy host and port', 'apiclay' ); ?></label>
+										<input type="text" id="apiclay_listing_proxy_hostname" name="apiclay_listing_proxy_hostname" class="regular-text code" placeholder="proxy.example.com:8080" />
+										<p class="description"><?php esc_html_e( 'Enter host:port without http://.', 'apiclay' ); ?></p>
+									</div>
+									<div class="apiclay-field-group">
+										<label for="apiclay_listing_proxy_username"><?php esc_html_e( 'Proxy username', 'apiclay' ); ?></label>
+										<input type="text" id="apiclay_listing_proxy_username" name="apiclay_listing_proxy_username" class="regular-text" autocomplete="off" />
+									</div>
+									<div class="apiclay-field-group">
+										<label for="apiclay_listing_proxy_password"><?php esc_html_e( 'Proxy password', 'apiclay' ); ?></label>
+										<input type="password" id="apiclay_listing_proxy_password" name="apiclay_listing_proxy_password" class="regular-text" autocomplete="new-password" />
+									</div>
+								</div>
 							</td>
 						</tr>
 						<tr>
@@ -1495,7 +1569,7 @@ class ApiClay_Publisher {
 						<?php
 						printf(
 							/* translators: %s: ApiClay publisher dashboard URL. */
-							esc_html__( 'Open %s, choose "Custom HTTP API", paste the downloaded OpenAPI JSON into the Import tool (POST /v1/import), and add this private header on each route:', 'apiclay' ),
+							esc_html__( 'Open %s, choose "Custom HTTP API", paste the downloaded OpenAPI JSON into the Import tool, and add this private header on each route:', 'apiclay' ),
 							'<a href="https://apiclay.com/dashboard" target="_blank" rel="noopener noreferrer">apiclay.com/dashboard</a>'
 						);
 						?>

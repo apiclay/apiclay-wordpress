@@ -179,6 +179,13 @@ class ApiClay_Importer {
 			return $response;
 		}
 
+		if ( ! empty( $response['binary'] ) ) {
+			return new WP_Error(
+				'apiclay_binary_response',
+				__( 'The extracted response is a binary file and cannot be imported as a text draft post. Choose a text format such as Markdown or Visible text.', 'apiclay' )
+			);
+		}
+
 		$extracted_title = sanitize_text_field( (string) $input['title'] );
 		$post_content    = $this->build_post_content( $response['data'], $format, $clean_url, $extracted_title );
 
@@ -392,7 +399,7 @@ class ApiClay_Importer {
 		<div class="wrap apiclay-admin-wrap">
 			<h1><?php esc_html_e( 'Extract URL to Draft Post', 'apiclay' ); ?></h1>
 			<p class="description">
-				<?php esc_html_e( 'Fetch any public webpage via ApiClay (/v1/api/apiclay/extract) and save clean, sanitized content as a WordPress draft post.', 'apiclay' ); ?>
+				<?php esc_html_e( 'Fetch any public webpage via ApiClay and save clean, sanitized content as a WordPress draft post.', 'apiclay' ); ?>
 			</p>
 
 			<?php if ( is_array( $this->notice ) ) : ?>
@@ -434,39 +441,41 @@ class ApiClay_Importer {
 
 						<tr>
 							<th scope="row">
-								<label for="apiclay_format"><?php esc_html_e( 'Extraction Format (X-ApiClay-Html)', 'apiclay' ); ?></label>
+								<label for="apiclay_format"><?php esc_html_e( 'Output format', 'apiclay' ); ?></label>
 							</th>
 							<td>
 								<select id="apiclay_format" name="apiclay_format">
 									<option value="markdown" selected><?php esc_html_e( 'Markdown (best for blog drafts)', 'apiclay' ); ?></option>
-									<option value="text"><?php esc_html_e( 'Visible Text', 'apiclay' ); ?></option>
-									<option value="semantic_tree"><?php esc_html_e( 'Semantic Tree (semantic_tree)', 'apiclay' ); ?></option>
-									<option value="json"><?php esc_html_e( 'Structured DOM JSON', 'apiclay' ); ?></option>
-									<option value="links"><?php esc_html_e( 'Extracted Links', 'apiclay' ); ?></option>
+									<option value="text"><?php esc_html_e( 'Visible text', 'apiclay' ); ?></option>
+									<option value="semantic_tree"><?php esc_html_e( 'Semantic tree', 'apiclay' ); ?></option>
+									<option value="json"><?php esc_html_e( 'Structured page DOM (JSON)', 'apiclay' ); ?></option>
+									<option value="page_json"><?php esc_html_e( 'Embedded page JSON', 'apiclay' ); ?></option>
+									<option value="xhr_json"><?php esc_html_e( 'Captured API JSON (XHR)', 'apiclay' ); ?></option>
+									<option value="links"><?php esc_html_e( 'Extracted links', 'apiclay' ); ?></option>
 								</select>
 							</td>
 						</tr>
 
 						<tr>
 							<th scope="row">
-								<label for="apiclay_render"><?php esc_html_e( 'Rendering Mode (X-ApiClay-Render)', 'apiclay' ); ?></label>
+								<label for="apiclay_render"><?php esc_html_e( 'Render mode', 'apiclay' ); ?></label>
 							</th>
 							<td>
 								<select id="apiclay_render" name="apiclay_render">
-									<option value="static"><?php esc_html_e( 'Static HTTP (fastest, no browser fee)', 'apiclay' ); ?></option>
 									<option value="auto" selected><?php esc_html_e( 'Auto (static first, promotes to JS browser if needed)', 'apiclay' ); ?></option>
-									<option value="js"><?php esc_html_e( 'JavaScript Headless Browser', 'apiclay' ); ?></option>
+									<option value="static"><?php esc_html_e( 'Static HTTP (fastest, no browser fee)', 'apiclay' ); ?></option>
+									<option value="js"><?php esc_html_e( 'JavaScript headless browser', 'apiclay' ); ?></option>
 								</select>
 							</td>
 						</tr>
 
 						<tr>
 							<th scope="row">
-								<label for="apiclay_selector"><?php esc_html_e( 'CSS Selector (Optional)', 'apiclay' ); ?></label>
+								<label for="apiclay_selector"><?php esc_html_e( 'CSS selector (optional)', 'apiclay' ); ?></label>
 							</th>
 							<td>
-								<input type="text" id="apiclay_selector" name="apiclay_selector" class="regular-text" maxlength="256" placeholder="article, main" />
-								<p class="description"><?php esc_html_e( 'Scope extraction via X-ApiClay-Html-Selector to capture only the main content.', 'apiclay' ); ?></p>
+								<input type="text" id="apiclay_selector" name="apiclay_selector" class="regular-text" placeholder="article, main" />
+								<p class="description"><?php esc_html_e( 'Limit extraction to a specific HTML element to capture only the main content.', 'apiclay' ); ?></p>
 							</td>
 						</tr>
 

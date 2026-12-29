@@ -14,6 +14,9 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 function walkFiles(dir, extFilter = null) {
 	const results = [];
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		if (entry.isDirectory() && (entry.name === '.git' || entry.name === 'node_modules')) {
+			continue;
+		}
 		const full = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
 			results.push(...walkFiles(full, extFilter));
@@ -302,9 +305,68 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 		'/v1/apis',
 		'/v1/catalog/search',
 		'/v1/catalog/',
+		'/v1/monitors',
+		'/v1/websets',
+		'/v1/automations',
+		'/v1/api/apiclay/runs/',
 	]) {
 		assert.ok(clientSrc.includes(apiPath), `class-apiclay-client.php missing ApiClay /v1/ REST API endpoint ${apiPath}`);
 	}
+
+	// Verify red-team security & live API coverage invariants in ApiClay_Client.
+	assert.match(clientSrc, /MAX_RESPONSE_BYTES\s*=\s*5242880/);
+	assert.equal((clientSrc.match(/'limit_response_size'\s*=>\s*self::MAX_RESPONSE_BYTES/g) || []).length >= 3, true, 'request(), bridge_request(), and test_connection() must all enforce limit_response_size');
+	assert.match(clientSrc, /'redirection'\s*=>\s*0/);
+	assert.match(clientSrc, /'proxy-authorization'/);
+	assert.match(clientSrc, /function merge_headers_ci\s*\(/);
+	assert.match(clientSrc, /function normalize_extract_spec\s*\(/);
+	assert.match(clientSrc, /'HEAD'\s*!==\s*\$method/);
+	assert.match(clientSrc, /stripos\s*\(\s*\$content_type,\s*'ndjson'\s*\)/);
+	assert.match(clientSrc, /apiclay_async_not_supported/);
+	assert.match(clientSrc, /\$body\['extract'\]\s*=\s*\$extract_spec/);
+	assert.match(clientSrc, /\$send_body\s*=\s*null;/);
+	assert.match(clientSrc, /array_slice\s*\(\s*\$res\['data'\]\['deliveries'\]/);
+	assert.match(clientSrc, /function sanitize_bridge_id\s*\(/);
+	assert.match(clientSrc, /%\(\?!\[0-9A-Fa-f\]\{2\}\)/);
+	assert.match(clientSrc, /hash\s*\(\s*'sha256',\s*trim\s*\(\s*\(string\)\s*\$api_key\s*\)\s*\)/);
+	assert.match(clientSrc, /'AUTH_FAILED'\s*===\s*\$own_code/);
+	assert.match(clientSrc, /X-ApiClay-Extract/);
+	assert.match(clientSrc, /X-ApiClay-Async/);
+	for (const methodName of [
+		'extract_urls_batch',
+		'get_async_run',
+		'cancel_async_run',
+		'approve_async_run',
+		'list_monitors',
+		'get_monitor',
+		'create_monitor',
+		'update_monitor',
+		'set_monitor_active',
+		'delete_monitor',
+		'run_monitor',
+		'list_monitor_deliveries',
+		'list_websets',
+		'get_webset',
+		'create_webset',
+		'get_webset_rows',
+		'export_webset',
+		'pause_webset',
+		'resume_webset',
+		'cancel_webset',
+		'delete_webset',
+		'list_automations',
+		'create_automation',
+		'list_automation_runs',
+	]) {
+		assert.ok(clientSrc.includes(`function ${methodName}(`), `class-apiclay-client.php missing REST companion method ${methodName}`);
+	}
+	assert.equal(clientSrc.includes('Settings -> ApiClay'), false, 'class-apiclay-client.php must use ApiClay > Settings, not stale Settings -> ApiClay');
+
+	// Verify WooCommerce binary guards, Publisher zero-race token generation, and Blocks GET stale-body guard.
+	assert.match(wcSrc, /empty\s*\(\s*\$response\['binary'\]\s*\)/);
+	assert.match(publisherSrc, /function generate_token_material\s*\(/);
+	const blocksSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'includes/class-apiclay-blocks.php'), 'utf8');
+	assert.match(blocksSrc, /\$gateway_body\s*=/);
 
 	// Verify 1-click Publisher Bridge enforces nonce + manage_options, sets valid body_mode='fields', and sends OpenAPI to POST /v1/import -> POST /v1/apis.
 	assert.match(publisherSrc, /check_admin_referer\s*\(\s*'apiclay_publisher_publish'/);
@@ -322,10 +384,70 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 	assert.match(shortcodeSrc, /assets\/js\/vendor\/apiclay-web\.js/);
 	assert.match(shortcodeSrc, /array\s*\(\s*'apiclay-web-sdk'\s*\)/);
 
-	// Verify UI dropdowns use canonical semantic_tree value.
+	// Verify UI dropdowns use canonical semantic_tree value plus page_json/xhr_json and auto render default.
 	assert.match(importerSrc, /value="semantic_tree"/);
+	assert.match(importerSrc, /value="page_json"/);
+	assert.match(importerSrc, /value="xhr_json"/);
 	const blockIndexSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'blocks/apiclay-data/index.js'), 'utf8');
 	assert.match(blockIndexSrc, /value:\s*'semantic_tree'/);
+	assert.match(blockIndexSrc, /value:\s*'page_json'/);
+	assert.match(blockIndexSrc, /value:\s*'xhr_json'/);
+	assert.match(blockIndexSrc, /key:\s*'body'/);
+	assert.match(blockIndexSrc, /key:\s*'clientMethod'/);
+	assert.match(blockIndexSrc, /next\.body\s*=\s*''/);
+
+	// Verify ApiClay vs upstream error disambiguation, binary detection, GET body guard, structured own-proxy fields, and Publisher warnings.
+	assert.match(clientSrc, /\$raw_code === \$raw_error/);
+	assert.match(clientSrc, /apiclay_called_api_error/);
+	assert.match(clientSrc, /TEXT_CONTENT_TYPE_REGEX/);
+	assert.match(clientSrc, /apiclay_body_not_allowed/);
+	assert.match(clientSrc, /validate_proxy_host_port/);
+	assert.match(clientSrc, /'extract_proxy_mode'\s*=>\s*'apiclay_residential'/);
+	assert.match(clientSrc, /'render'\s*=>\s*'auto'/);
+	assert.match(clientSrc, /\$query\['days'\]/);
+	assert.match(clientSrc, /\$query\['start_date'\]/);
+	assert.match(shortcodeSrc, /apiclay_binary_response/);
+	assert.match(shortcodeSrc, /'render'\s*=>\s*'auto'/);
+	assert.match(settingsSrc, /apiclay_extract_proxy_hostname/);
+	assert.match(settingsSrc, /apiclay_extract_proxy_username/);
+	assert.match(settingsSrc, /apiclay_extract_proxy_password/);
+	assert.match(settingsSrc, /apiclay-mcp-call-body/);
+	assert.match(settingsSrc, /apiclay-account-days/);
+	assert.match(settingsSrc, /apiclay-account-start-date/);
+	assert.match(settingsSrc, /apiclay-pricing-country/);
+	assert.match(settingsSrc, /\$host_validation_failed/);
+	assert.doesNotMatch(settingsSrc, /\$body_raw\s*=\s*isset\(\s*\$_POST\['body'\]\s*\)\s*\?\s*sanitize_textarea_field/, 'ajax_mcp_call/client_app_call must not corrupt raw JSON body with sanitize_textarea_field');
+	assert.doesNotMatch(settingsSrc, /\$headers_raw\s*=\s*isset\(\s*\$_POST\['headers'\]\s*\)\s*\?\s*sanitize_textarea_field/, 'ajax_mcp_call must not corrupt raw JSON headers with sanitize_textarea_field');
+	assert.match(settingsSrc, /phpcs:ignore WordPress\.Security\.ValidatedSanitizedInput\.InputNotSanitized\s*\n\s*\$raw\s*=\s*isset\(\s*\$_POST\[\s*\$field_name/);
+	assert.match(settingsSrc, /phpcs:ignore WordPress\.Security\.ValidatedSanitizedInput\.InputNotSanitized\s*\n\s*\$content\s*=\s*isset\(\s*\$_POST\['content'\]/);
+	assert.match(publisherSrc, /phpcs:ignore WordPress\.Security\.ValidatedSanitizedInput\.InputNotSanitized\s*\n\s*'custom_proxy_password'/);
+	assert.match(publisherSrc, /phpcs:ignore WordPress\.Security\.ValidatedSanitizedInput\.InputNotSanitized\s*\n\s*'custom_proxy'/);
+	const legacyV2IdRe = new RegExp('apiclay-mcp-' + 'v2-');
+	assert.doesNotMatch(settingsSrc, legacyV2IdRe, 'Settings UI must not contain legacy internal element IDs');
+	assert.doesNotMatch(settingsSrc, /value="<\?php echo esc_attr\(\s*\$settings\['extract_proxy_password'\]/, 'Proxy password must never be echoed in input value');
+	assert.match(publisherSrc, /apiclay_listing_proxy_hostname/);
+	assert.match(publisherSrc, /apiclay_listing_proxy_username/);
+	assert.match(publisherSrc, /apiclay_listing_proxy_password/);
+	assert.match(publisherSrc, /apiclay-publisher-proxy-apiclay/);
+	assert.match(publisherSrc, /apiclay-publisher-proxy-private/);
+	assert.match(publisherSrc, /'warnings'/);
+	assert.doesNotMatch(publisherSrc, /id="apiclay_listing_category"[^>]*value="Data"/, 'Publisher category must not hardcode value="Data"');
+
+	// Verify admin.js avoids rt.table string fallback, handles available===false, formats *_at dates safely, and has zero legacy IDs.
+	const adminJsSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'assets/js/admin.js'), 'utf8');
+	assert.doesNotMatch(adminJsSrc, /rt\.path\s*\|\|\s*rt\.table/, 'admin.js must never stringify object rt.table as a route path');
+	assert.match(adminJsSrc, /resp\.data\.available\s*===\s*false/);
+	assert.match(adminJsSrc, /USER_DATA_KEYS/);
+	assert.match(adminJsSrc, /body:\s*true/);
+	assert.match(adminJsSrc, /resp\.data\.body\s*&&\s*typeof\s+resp\.data\.body\s*===\s*'object'/);
+	assert.match(adminJsSrc, /body_encoding\s*===\s*'base64'/);
+	assert.match(adminJsSrc, /Load More Client Apps/);
+	assert.match(adminJsSrc, /seenAppCursors/);
+	assert.match(adminJsSrc, /toggleBtn\.disabled\s*=\s*true/);
+	assert.match(adminJsSrc, /listAppsBtn\.disabled\s*=\s*true/);
+	assert.match(adminJsSrc, /proxy_note/);
+	assert.match(adminJsSrc, /browser_note/);
+	assert.doesNotMatch(adminJsSrc, legacyV2IdRe);
 
 	// Verify WP.org Plugin Check best practices: no redundant load_plugin_textdomain, validate_callback on REST args.
 	const mainPhpSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'apiclay.php'), 'utf8');
@@ -359,6 +481,12 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 	}
 	assert.match(mcpSrc, /MCP-Protocol-Version/);
 	assert.match(mcpSrc, /2025-06-18/);
+	assert.match(mcpSrc, /'limit_response_size'\s*=>\s*ApiClay_Client::MAX_RESPONSE_BYTES/);
+	assert.match(mcpSrc, /ApiClay_Client::validate_proxy_host_port/);
+	assert.match(mcpSrc, /apiclay_missing_custom_proxy/);
+	assert.match(mcpSrc, /is_array\s*\(\s*\$data\['error'\]\s*\)/);
+	assert.match(mcpSrc, /function set_monitor_active\s*\(/);
+	assert.match(mcpSrc, /wp_parse_url\s*\(\s*\$origin\s*\)/);
 
 	// Verify server-authoritative validation: zero hardcoded server-owned business enum constants or server numeric/length cap throws.
 	for (const forbiddenConst of [
@@ -482,6 +610,8 @@ test('Gutenberg block.json is valid Block API v3 and references existing local a
 	assert.equal(blockJson.apiVersion, 3);
 	assert.equal(blockJson.name, 'apiclay/data-block');
 	assert.equal(blockJson.textdomain, 'apiclay');
+	assert.equal(blockJson.attributes.extractRender.default, 'auto');
+	assert.equal(blockJson.attributes.body.type, 'string');
 
 	for (const field of ['editorScript', 'editorStyle', 'style']) {
 		assert.ok(typeof blockJson[field] === 'string' && blockJson[field].startsWith('file:./'), `${field} must point to a local file`);
@@ -587,4 +717,385 @@ test('Standalone public GitHub repo hygiene (.gitignore, package.json, zero loca
 		const content = fs.readFileSync(file, 'utf8');
 		assert.equal(localMachinePath.test(content), false, `Local machine path leaked in ${rel}`);
 	}
+});
+
+test('admin.js handles wrapped Monitors/Websets, binary summary, POST->GET clear, USER_DATA_KEYS, available:false pricing, and Client Apps pagination', async () => {
+	function makeElement(tag, id = '') {
+		const listeners = {};
+		const classes = new Set();
+		const el = {
+			tagName: tag.toUpperCase(),
+			id,
+			value: '',
+			textContent: '',
+			className: '',
+			disabled: false,
+			checked: false,
+			children: [],
+			get firstChild() {
+				return this.children[0] || null;
+			},
+			appendChild(child) {
+				this.children.push(child);
+				return child;
+			},
+			removeChild(child) {
+				const idx = this.children.indexOf(child);
+				if (idx >= 0) this.children.splice(idx, 1);
+				return child;
+			},
+			addEventListener(ev, fn) {
+				(listeners[ev] = listeners[ev] || []).push(fn);
+			},
+			trigger(ev) {
+				for (const fn of listeners[ev] || []) fn();
+			},
+			getAttribute() {
+				return '';
+			},
+			classList: {
+				add(...names) {
+					for (const n of names) classes.add(n);
+				},
+				remove(...names) {
+					for (const n of names) classes.delete(n);
+				},
+				toggle(name, force) {
+					if (force === undefined) {
+						if (classes.has(name)) classes.delete(name);
+						else classes.add(name);
+					} else if (force) {
+						classes.add(name);
+					} else {
+						classes.delete(name);
+					}
+				},
+				contains(name) {
+					return classes.has(name);
+				},
+			},
+			collectText() {
+				return (this.textContent || '') + this.children.map((c) => (c.collectText ? c.collectText() : c.textContent || '')).join(' ');
+			},
+		};
+		return el;
+	}
+
+	const byId = {};
+	const reg = (id, tag = 'div', val = '') => {
+		const el = makeElement(tag, id);
+		el.value = val;
+		byId[id] = el;
+		return el;
+	};
+
+	const pricingBtn = reg('apiclay-pricing-catalog-btn', 'button');
+	const pricingCountry = reg('apiclay-pricing-country', 'input', 'US');
+	const acctStatus = reg('apiclay-account-pricing-status', 'span');
+	const pricingOut = reg('apiclay-pricing-catalog-output', 'div');
+	const balanceBtn = reg('apiclay-account-status-btn', 'button');
+	const balanceDays = reg('apiclay-account-days', 'input', '5');
+	const balanceStart = reg('apiclay-account-start-date', 'input', '2026-12-01');
+	const balanceOut = reg('apiclay-account-status-output', 'div');
+	const searchBtn = reg('apiclay-mcp-search-btn', 'button');
+	const searchQuery = reg('apiclay-mcp-search-query', 'input', 'demo');
+	const searchStatus = reg('apiclay-mcp-search-status', 'span');
+	const searchResults = reg('apiclay-mcp-search-results', 'div');
+	const describeOut = reg('apiclay-mcp-describe-output', 'div');
+	const directCallBtn = reg('apiclay-mcp-direct-call-btn', 'button');
+	const callVendor = reg('apiclay-mcp-call-vendor', 'input', 'weather');
+	const callPath = reg('apiclay-mcp-call-path', 'input', '/forecast');
+	const callMethod = reg('apiclay-mcp-call-method', 'select', 'POST');
+	const callQuery = reg('apiclay-mcp-call-query', 'input', '');
+	const callBody = reg('apiclay-mcp-call-body', 'textarea', '{"city":"London"}');
+	const callBodyRow = reg('apiclay-mcp-call-body-row', 'tr');
+	const callStatus = reg('apiclay-mcp-call-status', 'span');
+	const callOut = reg('apiclay-mcp-call-output', 'div');
+	const listAppsBtn = reg('apiclay-mcp-list-apps-btn', 'button');
+	const appsStatus = reg('apiclay-mcp-apps-status', 'span');
+	const appsOut = reg('apiclay-mcp-apps-output', 'div');
+	const monitorsBtn = reg('apiclay-mcp-monitors-btn', 'button');
+	const websetsBtn = reg('apiclay-mcp-websets-btn', 'button');
+	const autoStatus = reg('apiclay-mcp-automation-status', 'span');
+	const autoOut = reg('apiclay-mcp-automation-output', 'div');
+
+	const fetchCalls = [];
+	let mcpCallCount = 0;
+	const mockResponses = {
+		apiclay_pricing_catalog: {
+			success: true,
+			data: { available: false, message: 'Pricing catalog offline for maintenance.' },
+		},
+		apiclay_account_status: {
+			success: true,
+			data: {
+				balance: 42.5,
+				timezone: 'America/New_York',
+				updated_at: 1700000000,
+				totals: { net_spent_30d: 3.25 },
+				target: { nested_at: 1700000000 },
+			},
+		},
+		apiclay_mcp_search: {
+			success: true,
+			data: { results: [{ vendor: 'demoapi', title: 'Demo API', category: 'Data' }] },
+		},
+		apiclay_mcp_describe: {
+			success: true,
+			data: {
+				title: 'Demo API',
+				pricing: { credits_per_call: 0.02, trial_requests: 5 },
+				routes: [
+					{
+						method: 'GET',
+						path: '',
+						table: { rows_per_page: 25 },
+						proxy_note: 'Uses ApiClay proxy.',
+						browser_note: 'Renders in browser.',
+					},
+				],
+			},
+		},
+		apiclay_mcp_monitor_list: {
+			success: true,
+			data: {
+				status: 200,
+				body: {
+					monitors: [
+						{
+							monitor_id: 'mon_42',
+							name: 'Price Watch',
+							active: true,
+							target: { vendor: 'shop', path: '/price', sample_at: 1700000000 },
+							state: { last_change_at: 1700000000 },
+						},
+					],
+				},
+			},
+		},
+		apiclay_mcp_webset_status: {
+			success: true,
+			data: {
+				status: 200,
+				body: {
+					websets: [
+						{
+							webset_id: 'ws_1',
+							name: 'Batch Job',
+							status: 'done',
+							created_at: 1700000000,
+							counts: { total: 10, done: 10, ok: 9, failed: 1 },
+							extract: { sample_at: 1700000000 },
+						},
+					],
+				},
+			},
+		},
+	};
+
+	const docListeners = {};
+	const sandbox = {
+		window: {
+			apiclayAdmin: { ajaxUrl: '/wp-admin/admin-ajax.php', nonce: 'n1', i18n: {} },
+		},
+		document: {
+			addEventListener(ev, fn) {
+				(docListeners[ev] = docListeners[ev] || []).push(fn);
+			},
+			getElementById(id) {
+				return byId[id] || null;
+			},
+			querySelectorAll() {
+				return [];
+			},
+			createElement(tag) {
+				return makeElement(tag);
+			},
+			createTextNode(text) {
+				return { textContent: String(text) };
+			},
+		},
+		URLSearchParams,
+		Intl,
+		Date,
+		Object,
+		Array,
+		String,
+		Number,
+		JSON,
+		isFinite,
+		isNaN,
+		setTimeout,
+		navigator: {},
+		fetch: async (_url, opts) => {
+			const params = new URLSearchParams(opts.body);
+			const action = params.get('action');
+			const paramObj = Object.fromEntries(params.entries());
+			fetchCalls.push({ action, params: paramObj });
+			if (action === 'apiclay_mcp_client_apps_list') {
+				if (paramObj.cursor === 'cur_page_2') {
+					return {
+						json: async () => ({
+							success: true,
+							data: {
+								apps: [{ app_id: 'app_page2', name: 'Second App', paused: true }],
+								next_cursor: 'cur_page_2',
+							},
+						}),
+					};
+				}
+				return {
+					json: async () => ({
+						success: true,
+						data: {
+							apps: [{ app_id: 'app_page1', name: 'First App', paused: false }],
+							next_cursor: 'cur_page_2',
+						},
+					}),
+				};
+			}
+			if (action === 'apiclay_mcp_call') {
+				mcpCallCount++;
+				if (mcpCallCount === 1) {
+					return {
+						json: async () => ({
+							success: true,
+							data: {
+								status: 200,
+								executed_at: 1700000000,
+								body: { expires_at: 1700000000, temp_c: 12 },
+							},
+						}),
+					};
+				}
+				return {
+					json: async () => ({
+						success: true,
+						data: {
+							status: 200,
+							body_encoding: 'base64',
+							body_bytes: 524288,
+							content_type: 'application/pdf',
+							body: 'JVBERi0xLjQK' + 'A'.repeat(4096),
+						},
+					}),
+				};
+			}
+			return { json: async () => mockResponses[action] || { success: false } };
+		},
+	};
+
+	const adminJs = fs.readFileSync(path.join(PLUGIN_ROOT, 'assets/js/admin.js'), 'utf8');
+	vm.runInNewContext(adminJs, sandbox, { filename: 'assets/js/admin.js' });
+	for (const fn of docListeners.DOMContentLoaded || []) fn();
+
+	// 1. Pricing catalog available:false shows error message instead of "0 credits".
+	pricingBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(acctStatus.classList.contains('apiclay-status-err'), true);
+	assert.match(acctStatus.textContent, /maintenance/);
+	assert.doesNotMatch(pricingOut.collectText(), /0 credits/);
+	assert.equal(fetchCalls.find((c) => c.action === 'apiclay_pricing_catalog').params.country, 'US');
+
+	// 2. Account status forwards days & start_date, displays timezone, converts *_at, preserves target.nested_at.
+	balanceBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const acctCall = fetchCalls.find((c) => c.action === 'apiclay_account_status');
+	assert.equal(acctCall.params.days, '5');
+	assert.equal(acctCall.params.start_date, '2026-12-01');
+	const balText = balanceOut.collectText();
+	assert.match(balText, /America\/New_York/);
+	assert.match(balText, /3\.25 credits/);
+	assert.match(balText, /2023-11-14T22:13:20\.000Z/);
+	assert.match(balText, /"nested_at": 1700000000/);
+
+	// 3. Describe API never stringifies rt.table object as [object Object], and renders pricing/proxy/browser notes.
+	searchBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const inspectBtn = searchResults.children[0].children[0].children.find((c) => c.tagName === 'BUTTON');
+	inspectBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const descText = describeOut.collectText();
+	assert.equal(descText.includes('[object Object]'), false);
+	assert.match(descText, /0\.02 credits\/call/);
+	assert.match(descText, /Uses ApiClay proxy/);
+	assert.match(descText, /Renders in browser/);
+
+	// 4. Switching POST (with filled body) to GET clears hidden body so GET never deadlocks, and upstream body.expires_at stays numeric.
+	assert.equal(callBodyRow.classList.contains('apiclay-hidden'), false);
+	callMethod.value = 'GET';
+	callMethod.trigger('change');
+	assert.equal(callBodyRow.classList.contains('apiclay-hidden'), true);
+	assert.equal(callBody.value, '');
+	directCallBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const firstMcpCall = fetchCalls.find((c) => c.action === 'apiclay_mcp_call');
+	assert.equal(firstMcpCall.params.method, 'GET');
+	assert.equal(firstMcpCall.params.body, undefined);
+	assert.equal(callStatus.classList.contains('apiclay-status-ok'), true);
+	const call1Text = callOut.collectText();
+	assert.match(call1Text, /"expires_at": 1700000000/);
+	assert.match(call1Text, /"executed_at": "2023-11-14T22:13:20\.000Z"/);
+
+	// 5. Large base64 binary MCP responses are summarized cleanly instead of dumping raw base64 into the DOM.
+	directCallBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const call2Text = callOut.collectText();
+	assert.match(call2Text, /\[binary base64 payload omitted: 524288 bytes \(application\/pdf\)\]/);
+	assert.equal(call2Text.includes('JVBERi0xLjQK'), false);
+
+	// 5b. If the body row is visible on GET with a non-empty body, client-side validation still blocks it cleanly.
+	const countBeforeBlocked = fetchCalls.length;
+	callBodyRow.classList.remove('apiclay-hidden');
+	callBody.value = '{"should":"block"}';
+	directCallBtn.trigger('click');
+	assert.equal(fetchCalls.length, countBeforeBlocked);
+	assert.equal(callStatus.classList.contains('apiclay-status-err'), true);
+	assert.match(callStatus.textContent, /cannot be sent with GET/i);
+	callBodyRow.classList.add('apiclay-hidden');
+	callBody.value = '';
+
+	// 6. Monitors unwraps real MCP-wrapped { status, body: { monitors } }, preserves target.sample_at, formats last_change_at.
+	monitorsBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const monText = autoOut.collectText();
+	assert.match(autoStatus.textContent, /Loaded 1 monitor\(s\)/);
+	assert.match(monText, /Price Watch/);
+	assert.match(monText, /mon_42/);
+	assert.match(monText, /"sample_at": 1700000000/);
+	assert.match(monText, /"last_change_at": "2023-11-14T22:13:20\.000Z"/);
+
+	// 7. Websets unwraps real MCP-wrapped { status, body: { websets } }, renders counts, preserves extract.sample_at, formats created_at.
+	websetsBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	const wsText = autoOut.collectText();
+	assert.match(autoStatus.textContent, /Loaded 1 webset\(s\)/);
+	assert.match(wsText, /Rows: 10\/10 \(9 ok, 1 failed\)/);
+	assert.match(wsText, /"sample_at": 1700000000/);
+	assert.match(wsText, /"created_at": "2023-11-14T22:13:20\.000Z"/);
+	assert.equal(autoStatus.classList.contains('apiclay-status-ok'), true);
+
+	// 8. Client Apps pagination loads page 1, clicks Load More with cursor, appends page 2, and guards against repeating cursors.
+	listAppsBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.match(appsStatus.textContent, /Loaded 1 Client App\(s\)/);
+	const moreBtn = appsOut.children.find((c) => c.tagName === 'BUTTON' && c.textContent === 'Load More Client Apps');
+	assert.ok(moreBtn, 'Load More Client Apps button rendered when next_cursor is present');
+	moreBtn.trigger('click');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.match(appsStatus.textContent, /Loaded 2 Client App\(s\)/);
+	const appsText = appsOut.collectText();
+	assert.match(appsText, /app_page1/);
+	assert.match(appsText, /app_page2/);
+	const repeatedMoreBtn = appsOut.children.find((c) => c.tagName === 'BUTTON' && c.textContent === 'Load More Client Apps');
+	assert.equal(repeatedMoreBtn, undefined, 'Repeated next_cursor must not render another Load More button');
+
+	assert.equal(pricingCountry.value, 'US');
+	assert.equal(balanceDays.value, '5');
+	assert.equal(balanceStart.value, '2026-12-01');
+	assert.equal(searchQuery.value, 'demo');
+	assert.equal(searchStatus.classList.contains('apiclay-status-ok'), true);
+	assert.equal(callVendor.value, 'weather');
+	assert.equal(callPath.value, '/forecast');
+	assert.equal(callQuery.value, '');
 });

@@ -108,6 +108,12 @@ class ApiClay_WooCommerce {
 		if ( is_wp_error( $response ) ) {
 			return $response;
 		}
+		if ( ! empty( $response['binary'] ) ) {
+			return new WP_Error(
+				'apiclay_binary_response',
+				__( 'Binary file responses cannot be stored as WooCommerce product enrichment metadata.', 'apiclay' )
+			);
+		}
 
 		/**
 		 * Filter the enriched product data returned by ApiClay before saving it.
@@ -224,6 +230,14 @@ class ApiClay_WooCommerce {
 			do_action( 'apiclay_wc_order_enrichment_failed', absint( $order_id ), $response, $order );
 			return $response;
 		}
+		if ( ! empty( $response['binary'] ) ) {
+			$binary_err = new WP_Error(
+				'apiclay_binary_response',
+				__( 'Binary file responses cannot be stored as WooCommerce order enrichment metadata.', 'apiclay' )
+			);
+			do_action( 'apiclay_wc_order_enrichment_failed', absint( $order_id ), $binary_err, $order );
+			return $binary_err;
+		}
 
 		/**
 		 * Filter order enrichment result before storing on the WooCommerce order.
@@ -335,6 +349,13 @@ class ApiClay_WooCommerce {
 		if ( is_wp_error( $response ) ) {
 			if ( current_user_can( 'manage_options' ) ) {
 				echo '<p class="apiclay-error">' . esc_html( $response->get_error_message() ) . '</p>';
+			}
+			return;
+		}
+
+		if ( ! empty( $response['binary'] ) ) {
+			if ( current_user_can( 'manage_options' ) ) {
+				echo '<p class="apiclay-error">' . esc_html__( 'Binary file responses cannot be rendered inline in a WooCommerce product tab.', 'apiclay' ) . '</p>';
 			}
 			return;
 		}

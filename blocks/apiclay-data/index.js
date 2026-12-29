@@ -34,48 +34,69 @@
 			var modeFields = [];
 
 			if ( mode === 'gateway' ) {
+				var currentMethod = ( attributes.method || 'GET' ).toUpperCase();
 				modeFields.push(
 					el( TextControl, {
 						key: 'vendor',
-						label: __( 'Vendor Slug', 'apiclay' ),
+						label: __( 'Vendor username', 'apiclay' ),
 						value: attributes.vendor || '',
 						placeholder: 'weather',
 						onChange: function ( val ) { setAttributes( { vendor: val } ); },
 					} ),
 					el( TextControl, {
 						key: 'path',
-						label: __( 'Route Path', 'apiclay' ),
+						label: __( 'Route path', 'apiclay' ),
 						value: attributes.path || '',
 						placeholder: 'forecast',
 						onChange: function ( val ) { setAttributes( { path: val } ); },
 					} ),
 					el( SelectControl, {
 						key: 'method',
-						label: __( 'HTTP Method', 'apiclay' ),
-						value: attributes.method || 'GET',
+						label: __( 'HTTP method', 'apiclay' ),
+						value: currentMethod,
 						options: [
 							{ label: 'GET', value: 'GET' },
 							{ label: 'POST', value: 'POST' },
 						],
-						onChange: function ( val ) { setAttributes( { method: val } ); },
+						onChange: function ( val ) {
+							var next = { method: val };
+							if ( String( val || 'GET' ).toUpperCase() === 'GET' ) {
+								next.body = '';
+							}
+							setAttributes( next );
+						},
 					} ),
 					el( TextControl, {
 						key: 'query',
-						label: __( 'Query String', 'apiclay' ),
+						label: __( 'Query string', 'apiclay' ),
 						value: attributes.query || '',
 						placeholder: 'city=London&units=metric',
 						onChange: function ( val ) { setAttributes( { query: val } ); },
-					} ),
+					} )
+				);
+				if ( currentMethod !== 'GET' ) {
+					modeFields.push(
+						el( TextareaControl, {
+							key: 'body',
+							label: __( 'Request body (JSON)', 'apiclay' ),
+							value: attributes.body || '',
+							placeholder: '{"key":"value"}',
+							help: __( 'Optional JSON object sent with non-GET requests.', 'apiclay' ),
+							onChange: function ( val ) { setAttributes( { body: val } ); },
+						} )
+					);
+				}
+				modeFields.push(
 					el( TextControl, {
 						key: 'field',
-						label: __( 'Dot-Path Field (Optional)', 'apiclay' ),
+						label: __( 'Dot-path field (optional)', 'apiclay' ),
 						value: attributes.field || '',
 						placeholder: 'data.temperature',
 						onChange: function ( val ) { setAttributes( { field: val } ); },
 					} ),
 					el( RangeControl, {
 						key: 'cacheTtl',
-						label: __( 'Cache TTL (seconds)', 'apiclay' ),
+						label: __( 'Cache duration (seconds)', 'apiclay' ),
 						value: typeof attributes.cacheTtl === 'number' ? attributes.cacheTtl : 300,
 						min: 0,
 						max: 86400,
@@ -87,45 +108,47 @@
 				modeFields.push(
 					el( TextControl, {
 						key: 'extractUrl',
-						label: __( 'Target Webpage URL', 'apiclay' ),
+						label: __( 'Target webpage URL', 'apiclay' ),
 						value: attributes.extractUrl || '',
 						placeholder: 'https://example.com/article',
 						onChange: function ( val ) { setAttributes( { extractUrl: val } ); },
 					} ),
 					el( SelectControl, {
 						key: 'extractFormat',
-						label: __( 'Output Format (X-ApiClay-Html)', 'apiclay' ),
+						label: __( 'Output format', 'apiclay' ),
 						value: attributes.extractFormat || 'markdown',
 						options: [
 							{ label: __( 'Markdown', 'apiclay' ), value: 'markdown' },
-							{ label: __( 'Visible Text', 'apiclay' ), value: 'text' },
-							{ label: __( 'Semantic Tree', 'apiclay' ), value: 'semantic_tree' },
+							{ label: __( 'Visible text', 'apiclay' ), value: 'text' },
+							{ label: __( 'Semantic tree', 'apiclay' ), value: 'semantic_tree' },
 							{ label: __( 'Structured JSON', 'apiclay' ), value: 'json' },
-							{ label: __( 'Links', 'apiclay' ), value: 'links' },
+							{ label: __( 'Embedded page JSON', 'apiclay' ), value: 'page_json' },
+							{ label: __( 'Captured API JSON (XHR)', 'apiclay' ), value: 'xhr_json' },
+							{ label: __( 'Extracted links', 'apiclay' ), value: 'links' },
 						],
 						onChange: function ( val ) { setAttributes( { extractFormat: val } ); },
 					} ),
 					el( SelectControl, {
 						key: 'extractRender',
-						label: __( 'Render Mode (X-ApiClay-Render)', 'apiclay' ),
-						value: attributes.extractRender || 'static',
+						label: __( 'Render mode', 'apiclay' ),
+						value: attributes.extractRender || 'auto',
 						options: [
-							{ label: __( 'Static HTTP', 'apiclay' ), value: 'static' },
-							{ label: __( 'Auto (promote to JS if needed)', 'apiclay' ), value: 'auto' },
-							{ label: __( 'JS Browser', 'apiclay' ), value: 'js' },
+							{ label: __( 'Auto (static first, promotes to JS browser if needed)', 'apiclay' ), value: 'auto' },
+							{ label: __( 'Static HTTP (fastest, no browser fee)', 'apiclay' ), value: 'static' },
+							{ label: __( 'JavaScript browser', 'apiclay' ), value: 'js' },
 						],
 						onChange: function ( val ) { setAttributes( { extractRender: val } ); },
 					} ),
 					el( TextControl, {
 						key: 'selector',
-						label: __( 'CSS Selector (Optional)', 'apiclay' ),
+						label: __( 'CSS selector (optional)', 'apiclay' ),
 						value: attributes.selector || '',
 						placeholder: 'main, article',
 						onChange: function ( val ) { setAttributes( { selector: val } ); },
 					} ),
 					el( RangeControl, {
 						key: 'cacheTtl',
-						label: __( 'Cache TTL (seconds)', 'apiclay' ),
+						label: __( 'Cache duration (seconds)', 'apiclay' ),
 						value: typeof attributes.cacheTtl === 'number' ? attributes.cacheTtl : 3600,
 						min: 0,
 						max: 86400,
@@ -154,6 +177,16 @@
 						value: attributes.widgetRoute || '',
 						placeholder: 'recipeapi/search',
 						onChange: function ( val ) { setAttributes( { widgetRoute: val } ); },
+					} ),
+					el( SelectControl, {
+						key: 'clientMethod',
+						label: __( 'HTTP method', 'apiclay' ),
+						value: ( attributes.method || 'GET' ).toUpperCase(),
+						options: [
+							{ label: 'GET', value: 'GET' },
+							{ label: 'POST', value: 'POST' },
+						],
+						onChange: function ( val ) { setAttributes( { method: val } ); },
 					} ),
 					el( TextareaControl, {
 						key: 'widgetParams',
@@ -214,14 +247,23 @@
 						PanelBody,
 						{ title: __( 'ApiClay Configuration', 'apiclay' ), initialOpen: true },
 						el( SelectControl, {
-							label: __( 'Data Source Mode', 'apiclay' ),
+							label: __( 'Data source mode', 'apiclay' ),
 							value: mode,
 							options: [
-								{ label: __( 'Server-Side Gateway Route', 'apiclay' ), value: 'gateway' },
-								{ label: __( 'URL Extraction (/v1/api/apiclay/extract)', 'apiclay' ), value: 'extract' },
-								{ label: __( 'Client App Widget (Browser-Safe)', 'apiclay' ), value: 'client_app' },
+								{ label: __( 'Server-side API route', 'apiclay' ), value: 'gateway' },
+								{ label: __( 'Webpage extraction', 'apiclay' ), value: 'extract' },
+								{ label: __( 'Client App widget (browser-safe)', 'apiclay' ), value: 'client_app' },
 							],
-							onChange: function ( val ) { setAttributes( { mode: val } ); },
+							onChange: function ( val ) {
+								var next = { mode: val };
+								if ( val === 'client_app' ) {
+									next.method = 'GET';
+									next.body   = '';
+								} else if ( val === 'gateway' && ( attributes.method || 'GET' ).toUpperCase() === 'GET' ) {
+									next.body = '';
+								}
+								setAttributes( next );
+							},
 						} ),
 						modeFields,
 						mode !== 'client_app'

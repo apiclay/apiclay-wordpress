@@ -118,10 +118,11 @@ class ApiClay_MCP {
 		$response = wp_remote_request(
 			$url,
 			array(
-				'method'      => 'POST',
-				'timeout'     => $this->client->get_timeout(),
-				'redirection' => 0,
-				'sslverify'   => true,
+				'method'              => 'POST',
+				'timeout'             => $this->client->get_timeout(),
+				'redirection'         => 0,
+				'limit_response_size' => ApiClay_Client::MAX_RESPONSE_BYTES,
+				'sslverify'           => true,
 				'headers'     => array(
 					'Authorization'        => 'Bearer ' . $key,
 					'Content-Type'         => 'application/json',
@@ -149,16 +150,28 @@ class ApiClay_MCP {
 		$decoded  = json_decode( $raw_body, true );
 
 		if ( 200 !== $status ) {
-			$code    = is_array( $decoded ) && ! empty( $decoded['code'] ) ? sanitize_key( (string) $decoded['code'] ) : 'http_' . $status;
-			$message = is_array( $decoded ) && ! empty( $decoded['message'] )
-				? sanitize_text_field( (string) $decoded['message'] )
-				: sprintf(
+			$raw_code  = ( is_array( $decoded ) && isset( $decoded['code'] ) && is_string( $decoded['code'] ) ) ? trim( $decoded['code'] ) : '';
+			$raw_error = ( is_array( $decoded ) && isset( $decoded['error'] ) && is_string( $decoded['error'] ) ) ? trim( $decoded['error'] ) : '';
+			$code      = '' !== $raw_code ? sanitize_key( $raw_code ) : 'http_' . $status;
+			if ( is_array( $decoded ) && ! empty( $decoded['message'] ) && is_string( $decoded['message'] ) ) {
+				$message = sanitize_text_field( $decoded['message'] );
+			} elseif ( '' !== $raw_error ) {
+				$message = sanitize_text_field( $raw_error );
+			} else {
+				$message = sprintf(
 					/* translators: %d: HTTP status code. */
 					__( 'ApiClay MCP server returned HTTP %d.', 'apiclay' ),
 					$status
 				);
-			if ( 401 === $status || 403 === $status ) {
+			}
+			if ( 401 === $status || 'AUTH_FAILED' === strtoupper( $raw_code ) ) {
 				return new WP_Error( 'apiclay_auth_failed', $message, array( 'status' => $status, 'code' => $code ) );
+			}
+			if ( 402 === $status || 'insufficient_balance' === $code ) {
+				return new WP_Error( 'apiclay_insufficient_balance', __( 'Insufficient ApiClay credit balance. Top up credits in your ApiClay dashboard.', 'apiclay' ), array( 'status' => 402, 'code' => $code ) );
+			}
+			if ( 429 === $status || 'rate_limit_reached' === $code ) {
+				return new WP_Error( 'apiclay_rate_limited', $message, array( 'status' => 429, 'code' => $code ) );
 			}
 			return new WP_Error( 'apiclay_mcp_' . $code, $message, array( 'status' => $status, 'code' => $code ) );
 		}
@@ -200,13 +213,29 @@ class ApiClay_MCP {
 		}
 
 		if ( ! empty( $result['isError'] ) ) {
-			$err_code = isset( $data['error']['code'] ) ? sanitize_key( (string) $data['error']['code'] ) : 'tool_error';
-			if ( isset( $data['error']['message'] ) && '' !== trim( (string) $data['error']['message'] ) ) {
-				$err_msg = sanitize_text_field( (string) $data['error']['message'] );
-			} elseif ( '' !== $plain_text ) {
-				$err_msg = sanitize_text_field( $plain_text );
-			} else {
-				$err_msg = __( 'ApiClay MCP tool returned an error.', 'apiclay' );
+			$err_code = 'tool_error';
+			$err_msg  = '';
+			if ( is_array( $data ) && isset( $data['error'] ) && is_array( $data['error'] ) ) {
+				if ( isset( $data['error']['code'] ) && is_string( $data['error']['code'] ) && '' !== trim( $data['error']['code'] ) ) {
+					$err_code = sanitize_key( $data['error']['code'] );
+				}
+				if ( isset( $data['error']['message'] ) && is_string( $data['error']['message'] ) && '' !== trim( $data['error']['message'] ) ) {
+					$err_msg = sanitize_text_field( $data['error']['message'] );
+				}
+			} elseif ( is_array( $data ) ) {
+				if ( isset( $data['code'] ) && is_string( $data['code'] ) && '' !== trim( $data['code'] ) ) {
+					$err_code = sanitize_key( $data['code'] );
+				}
+				if ( isset( $data['message'] ) && is_string( $data['message'] ) && '' !== trim( $data['message'] ) ) {
+					$err_msg = sanitize_text_field( $data['message'] );
+				} elseif ( isset( $data['error'] ) && is_string( $data['error'] ) && '' !== trim( $data['error'] ) ) {
+					$err_msg = sanitize_text_field( $data['error'] );
+				}
+			}
+			if ( '' === $err_msg ) {
+				$err_msg = '' !== $plain_text
+					? sanitize_text_field( $plain_text )
+					: __( 'ApiClay MCP tool returned an error.', 'apiclay' );
 			}
 			return new WP_Error( 'apiclay_mcp_' . $err_code, $err_msg, $data );
 		}
@@ -306,9 +335,19 @@ class ApiClay_MCP {
 
 		if ( array_key_exists( 'body', $args ) && null !== $args['body'] ) {
 			if ( ! self::is_json_object_array( $args['body'] ) ) {
-				return new WP_Error( 'apiclay_invalid_body', __( 'MCP body must be a JSON object.', 'apiclay' ) );
+				return new WP_Error( 'apiclay_invalid_body', __( 'Request body must be a JSON object.', 'apiclay' ) );
 			}
 			if ( ! empty( $args['body'] ) ) {
+				if ( 'GET' === $method || 'HEAD' === $method ) {
+					return new WP_Error(
+						'apiclay_body_not_allowed',
+						sprintf(
+							/* translators: %s: HTTP method name. */
+							__( 'A request body cannot be sent with %s. Choose another HTTP method or clear the request body.', 'apiclay' ),
+							$method
+						)
+					);
+				}
 				$params['body'] = $args['body'];
 			}
 		}
@@ -569,9 +608,19 @@ class ApiClay_MCP {
 
 		if ( array_key_exists( 'body', $args ) && null !== $args['body'] ) {
 			if ( ! self::is_json_object_array( $args['body'] ) ) {
-				return new WP_Error( 'apiclay_invalid_body', __( 'MCP body must be a JSON object.', 'apiclay' ) );
+				return new WP_Error( 'apiclay_invalid_body', __( 'Request body must be a JSON object.', 'apiclay' ) );
 			}
 			if ( ! empty( $args['body'] ) ) {
+				if ( 'GET' === $method || 'HEAD' === $method ) {
+					return new WP_Error(
+						'apiclay_body_not_allowed',
+						sprintf(
+							/* translators: %s: HTTP method name. */
+							__( 'A request body cannot be sent with %s. Choose another HTTP method or clear the request body.', 'apiclay' ),
+							$method
+						)
+					);
+				}
 				$params['body'] = $args['body'];
 			}
 		}
@@ -718,6 +767,57 @@ class ApiClay_MCP {
 		}
 
 		return $this->call_tool( 'apiclay_monitor_update', $params );
+	}
+
+	/**
+	 * Pause or resume a monitor safely via read-modify-write (apiclay_monitor_list -> strip read-only keys -> apiclay_monitor_update).
+	 *
+	 * @param string $monitor_id Monitor ID.
+	 * @param bool   $active     True to activate/resume, false to pause.
+	 * @return array|WP_Error
+	 */
+	public function set_monitor_active( $monitor_id, $active ) {
+		$clean_id = self::sanitize_bridge_id( $monitor_id, 'monitor_id' );
+		if ( is_wp_error( $clean_id ) ) {
+			return $clean_id;
+		}
+		$current = $this->monitor_list( $clean_id );
+		if ( is_wp_error( $current ) ) {
+			return $current;
+		}
+		$unwrapped = ( is_array( $current ) && isset( $current['body'] ) && is_array( $current['body'] ) )
+			? $current['body']
+			: ( is_array( $current ) ? $current : array() );
+		$mon       = ( isset( $unwrapped['monitor'] ) && is_array( $unwrapped['monitor'] ) )
+			? $unwrapped['monitor']
+			: $unwrapped;
+
+		$update_args = array(
+			'name'     => isset( $mon['name'] ) ? (string) $mon['name'] : '',
+			'target'   => isset( $mon['target'] ) && is_array( $mon['target'] ) ? $mon['target'] : array(),
+			'schedule' => isset( $mon['schedule'] ) && is_array( $mon['schedule'] ) ? $mon['schedule'] : array(),
+			'active'   => (bool) $active,
+		);
+		if ( isset( $mon['diff'] ) && is_array( $mon['diff'] ) && ! empty( $mon['diff'] ) ) {
+			$update_args['diff'] = $mon['diff'];
+		}
+		if ( isset( $mon['webhook'] ) && is_array( $mon['webhook'] ) ) {
+			$wh_url = isset( $mon['webhook']['url'] ) ? trim( (string) $mon['webhook']['url'] ) : '';
+			if ( '' !== $wh_url ) {
+				$update_args['webhook'] = array( 'url' => $wh_url );
+			}
+		}
+		if ( isset( $mon['trigger_route'] ) && is_array( $mon['trigger_route'] ) && ! empty( $mon['trigger_route'] ) ) {
+			$update_args['trigger_route'] = $mon['trigger_route'];
+		}
+		if ( array_key_exists( 'alert_on_failure', $mon ) ) {
+			$update_args['alert_on_failure'] = (bool) $mon['alert_on_failure'];
+		}
+		if ( array_key_exists( 'save_run_history', $mon ) ) {
+			$update_args['save_run_history'] = (bool) $mon['save_run_history'];
+		}
+
+		return $this->monitor_update( $clean_id, $update_args );
 	}
 
 	/**
@@ -978,41 +1078,63 @@ class ApiClay_MCP {
 		}
 
 		if ( isset( $args['hostname'] ) && '' !== trim( (string) $args['hostname'] ) ) {
-			$params['hostname'] = sanitize_text_field( (string) $args['hostname'] );
+			$valid_host = ApiClay_Client::validate_proxy_host_port( (string) $args['hostname'] );
+			if ( is_wp_error( $valid_host ) ) {
+				return $valid_host;
+			}
+			$params['hostname'] = $valid_host;
+			unset( $params['cap_bytes'], $params['proxy_type'], $params['country'] );
 			if ( isset( $args['username'] ) && '' !== (string) $args['username'] ) {
-				$params['username'] = sanitize_text_field( (string) $args['username'] );
+				$raw_user = (string) $args['username'];
+				if ( preg_match( '/[\x00-\x1f\x7f]/', $raw_user ) ) {
+					return new WP_Error( 'apiclay_invalid_proxy', __( 'Proxy username must not contain control characters.', 'apiclay' ) );
+				}
+				$params['username'] = sanitize_text_field( $raw_user );
 			}
 			if ( isset( $args['password'] ) && '' !== (string) $args['password'] ) {
-				$params['password'] = (string) $args['password'];
+				$raw_pass = (string) $args['password'];
+				if ( preg_match( '/[\x00-\x1f\x7f]/', $raw_pass ) ) {
+					return new WP_Error( 'apiclay_invalid_proxy', __( 'Proxy password must not contain control characters.', 'apiclay' ) );
+				}
+				$params['password'] = $raw_pass;
 			}
 		}
 
 		// Default to saved plugin proxy settings if caller omitted both proxy_type and hostname.
 		if ( ! isset( $params['proxy_type'] ) && ! isset( $params['hostname'] ) ) {
 			$settings = $this->client->get_settings();
-			$mode     = isset( $settings['extract_proxy_mode'] ) ? trim( (string) $settings['extract_proxy_mode'] ) : 'apiclay_datacenter';
-			if ( 'custom' === $mode && ! empty( $settings['extract_custom_proxy'] ) ) {
-				$custom = json_decode( (string) $settings['extract_custom_proxy'], true );
-				if ( is_array( $custom ) && ! empty( $custom['hostname'] ) ) {
-					$params['hostname'] = sanitize_text_field( (string) $custom['hostname'] );
-					if ( ! empty( $custom['username'] ) ) {
-						$params['username'] = sanitize_text_field( (string) $custom['username'] );
-					}
-					if ( ! empty( $custom['password'] ) ) {
-						$params['password'] = (string) $custom['password'];
-					}
+			$mode     = isset( $settings['extract_proxy_mode'] ) ? trim( (string) $settings['extract_proxy_mode'] ) : 'apiclay_residential';
+			if ( 'custom' === $mode ) {
+				$custom = $this->client->get_saved_custom_proxy();
+				if ( ! is_array( $custom ) || empty( $custom['hostname'] ) ) {
+					return new WP_Error(
+						'apiclay_missing_custom_proxy',
+						__( 'Own proxy mode is selected, but no proxy host and port is configured in ApiClay > Settings.', 'apiclay' )
+					);
+				}
+				$valid_host = ApiClay_Client::validate_proxy_host_port( (string) $custom['hostname'] );
+				if ( is_wp_error( $valid_host ) ) {
+					return $valid_host;
+				}
+				$params['hostname'] = $valid_host;
+				unset( $params['cap_bytes'] );
+				if ( ! empty( $custom['username'] ) ) {
+					$params['username'] = sanitize_text_field( (string) $custom['username'] );
+				}
+				if ( ! empty( $custom['password'] ) ) {
+					$params['password'] = (string) $custom['password'];
 				}
 			} else {
 				if ( '' === $mode || 'none' === strtolower( $mode ) ) {
-					$mode = 'apiclay_datacenter';
+					$mode = 'apiclay_residential';
 				}
 				$pool                 = 0 === strpos( $mode, 'apiclay_' ) ? substr( $mode, strlen( 'apiclay_' ) ) : $mode;
-				$params['proxy_type'] = '' !== trim( $pool ) ? trim( $pool ) : 'datacenter';
+				$params['proxy_type'] = '' !== trim( $pool ) ? trim( $pool ) : 'residential';
 				$saved_country        = isset( $settings['extract_proxy_country'] ) ? strtoupper( trim( (string) $settings['extract_proxy_country'] ) ) : '';
 				if ( '' !== $saved_country && ! preg_match( '/[\x00-\x20\x7f]/', $saved_country ) ) {
 					$params['country'] = $saved_country;
 				}
-				$saved_cap = isset( $settings['extract_proxy_cap_bytes'] ) ? absint( $settings['extract_proxy_cap_bytes'] ) : 2097152;
+				$saved_cap = isset( $settings['extract_proxy_cap_bytes'] ) ? absint( $settings['extract_proxy_cap_bytes'] ) : ApiClay_Client::DEFAULT_PROXY_CAP_BYTES;
 				if ( $saved_cap > 0 ) {
 					$params['cap_bytes'] = $saved_cap;
 				}
@@ -1126,7 +1248,26 @@ class ApiClay_MCP {
 			}
 		}
 
-		return $this->call_tool( 'apiclay_api_create', $params );
+		$res = $this->call_tool( 'apiclay_api_create', $params );
+		if ( is_wp_error( $res ) || ! is_array( $res ) ) {
+			return $res;
+		}
+		if ( isset( $res['body'] ) && is_array( $res['body'] ) ) {
+			if ( isset( $params['status'] ) && ! array_key_exists( 'status', $res['body'] ) ) {
+				$res['body']['status'] = $params['status'];
+			}
+			if ( array_key_exists( 'is_active', $params ) && ! array_key_exists( 'is_active', $res['body'] ) ) {
+				$res['body']['is_active'] = (bool) $params['is_active'];
+			}
+		} else {
+			if ( isset( $params['status'] ) && ! array_key_exists( 'status', $res ) ) {
+				$res['status'] = $params['status'];
+			}
+			if ( array_key_exists( 'is_active', $params ) && ! array_key_exists( 'is_active', $res ) ) {
+				$res['is_active'] = (bool) $params['is_active'];
+			}
+		}
+		return $res;
 	}
 
 	/**
@@ -1355,7 +1496,27 @@ class ApiClay_MCP {
 					__( 'Web origin must not contain whitespace or control characters.', 'apiclay' )
 				);
 			}
-			$canon = strtolower( $origin );
+			$parsed = wp_parse_url( $origin );
+			if (
+				! is_array( $parsed ) ||
+				empty( $parsed['scheme'] ) ||
+				'https' !== strtolower( (string) $parsed['scheme'] ) ||
+				empty( $parsed['host'] ) ||
+				! empty( $parsed['user'] ) ||
+				! empty( $parsed['pass'] ) ||
+				! empty( $parsed['query'] ) ||
+				! empty( $parsed['fragment'] ) ||
+				( isset( $parsed['path'] ) && '' !== $parsed['path'] && '/' !== $parsed['path'] )
+			) {
+				return new WP_Error(
+					'apiclay_invalid_origin',
+					__( 'Web origins must be exact https://host[:port] origins with no path, query, or credentials.', 'apiclay' )
+				);
+			}
+			$canon = 'https://' . strtolower( (string) $parsed['host'] );
+			if ( ! empty( $parsed['port'] ) && 443 !== (int) $parsed['port'] ) {
+				$canon .= ':' . (int) $parsed['port'];
+			}
 			if ( ! in_array( $canon, $clean, true ) ) {
 				$clean[] = $canon;
 			}

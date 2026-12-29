@@ -263,7 +263,12 @@
 				renderValueSafe( doc, targetEl, value, template );
 				return { ok: true, value: value };
 			} catch ( err ) {
-				renderErrorSafe( doc, targetEl, err.message || 'Unable to load ApiClay widget data.' );
+				var errCode = err && err.code ? String( err.code ).toUpperCase() : '';
+				var isOwnerOnly = ( errCode === 'APP_PAUSED' || errCode === 'ACCOUNT_INACTIVE' || errCode === 'INSUFFICIENT_BALANCE' );
+				var displayMsg = isOwnerOnly
+					? 'Service temporarily unavailable'
+					: ( ( err && err.message ) || 'Unable to load ApiClay widget data.' );
+				renderErrorSafe( doc, targetEl, displayMsg );
 				return { ok: false, error: err };
 			}
 		}
