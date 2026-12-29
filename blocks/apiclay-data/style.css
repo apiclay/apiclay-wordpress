@@ -1,0 +1,21 @@
+.wp-block-apiclay-data-block {
+	margin: 1rem 0;
+}
+
+.wp-block-apiclay-data-block .apiclay-json {
+	background: #f6f7f7;
+	border: 1px solid #dcdcde;
+	border-radius: 6px;
+	padding: 12px 14px;
+	overflow-x: auto;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.wp-block-apiclay-data-block .apiclay-error {
+	padding: 10px 12px;
+	background: #fcf0f1;
+	border-left: 3px solid #d63638;
+	color: #8a2424;
+	font-size: 13px;
+}

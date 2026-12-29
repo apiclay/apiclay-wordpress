@@ -1,0 +1,86 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "apiclay/data-block",
+	"version": "1.0.0",
+	"title": "ApiClay Data",
+	"category": "widgets",
+	"icon": "rest-api",
+	"description": "Connect WordPress to external REST APIs, extract live webpages to Markdown or JSON, or embed browser-safe ApiClay Client App widgets.",
+	"keywords": [ "apiclay", "rest api", "api connector", "web scraper", "markdown", "extract", "client app", "widget", "woocommerce" ],
+	"textdomain": "apiclay",
+	"supports": {
+		"html": false,
+		"align": [ "wide", "full" ]
+	},
+	"attributes": {
+		"mode": {
+			"type": "string",
+			"default": "gateway",
+			"enum": [ "gateway", "extract", "client_app" ]
+		},
+		"vendor": {
+			"type": "string",
+			"default": ""
+		},
+		"path": {
+			"type": "string",
+			"default": ""
+		},
+		"method": {
+			"type": "string",
+			"default": "GET"
+		},
+		"query": {
+			"type": "string",
+			"default": ""
+		},
+		"field": {
+			"type": "string",
+			"default": ""
+		},
+		"cacheTtl": {
+			"type": "number",
+			"default": 300
+		},
+		"extractUrl": {
+			"type": "string",
+			"default": ""
+		},
+		"extractFormat": {
+			"type": "string",
+			"default": "markdown"
+		},
+		"extractRender": {
+			"type": "string",
+			"default": "static"
+		},
+		"selector": {
+			"type": "string",
+			"default": ""
+		},
+		"appId": {
+			"type": "string",
+			"default": ""
+		},
+		"widgetRoute": {
+			"type": "string",
+			"default": ""
+		},
+		"widgetParams": {
+			"type": "string",
+			"default": "{}"
+		},
+		"widgetTitle": {
+			"type": "string",
+			"default": ""
+		},
+		"fallback": {
+			"type": "string",
+			"default": ""
+		}
+	},
+	"editorScript": "file:./index.js",
+	"editorStyle": "file:./editor.css",
+	"style": "file:./style.css"
+}

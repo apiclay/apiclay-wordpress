@@ -1,0 +1,48 @@
+.apiclay-widget {
+	border: 1px solid #e2e4e7;
+	border-radius: 8px;
+	padding: 16px;
+	margin: 1rem 0;
+	background: #ffffff;
+}
+
+.apiclay-widget-title {
+	margin: 0 0 10px;
+	font-size: 1.1em;
+}
+
+.apiclay-widget-loading {
+	color: #646970;
+	font-size: 0.95em;
+}
+
+.apiclay-widget-error,
+.apiclay-error {
+	padding: 10px 12px;
+	border-radius: 4px;
+	background: #fcf0f1;
+	border-left: 3px solid #d63638;
+	color: #8a2424;
+	margin: 0;
+}
+
+.apiclay-json {
+	background: #f6f7f7;
+	border: 1px solid #dcdcde;
+	border-radius: 6px;
+	padding: 12px 14px;
+	overflow-x: auto;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.apiclay-widget-list,
+.apiclay-links-list {
+	margin: 0;
+	padding-left: 1.25rem;
+}
+
+.apiclay-widget-list li,
+.apiclay-links-list li {
+	margin-bottom: 6px;
+}

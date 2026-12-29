@@ -1,0 +1,32 @@
+{
+  "name": "apiclay-wordpress-plugin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Development tooling and tests for the ApiClay WordPress plugin (excluded from WordPress.org release ZIP).",
+  "homepage": "https://apiclay.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/apiclay/apiclay-wordpress.git"
+  },
+  "bugs": {
+    "url": "https://github.com/apiclay/apiclay-wordpress/issues",
+    "email": "hello@apiclay.com"
+  },
+  "author": {
+    "name": "ApiClay Team",
+    "email": "hello@apiclay.com",
+    "url": "https://apiclay.com"
+  },
+  "license": "GPL-2.0-or-later",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "sync:sdk": "node scripts/sync-sdk.mjs",
+    "check:sdk": "node scripts/sync-sdk.mjs --check",
+    "test": "node --test tests/client-app-widget.test.mjs tests/php-lint-and-verify.mjs"
+  },
+  "devDependencies": {
+    "@apiclay/web": "^1.0.3"
+  }
+}
