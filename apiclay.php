@@ -1,7 +1,6 @@
 <?php
 /**
  * Plugin Name:       ApiClay - REST API Connector for WooCommerce
- * Plugin URI:        https://apiclay.com
  * Description:       Show live API data on your pages, turn web pages into drafts, add and update WooCommerce products, and get an email when a price changes.
  * Version:           1.2.0
  * Requires at least: 6.3
