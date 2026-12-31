@@ -1843,5 +1843,255 @@ apiclay_test(
 	}
 );
 
+// Update existing products.
+
+/**
+ * Put products in the test store.
+ *
+ * @param array $products List of WC_Product.
+ * @return ApiClay_Product_Updates
+ */
+function apiclay_updates_store( $products ) {
+	global $wpdb;
+	$wpdb = new ApiClay_Stub_WPDB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+	ApiClay_WP_Test_State::$caps['edit_post'] = true;
+	update_option( 'woocommerce_manage_stock', 'yes' );
+	update_option( 'woocommerce_weight_unit', 'kg' );
+	foreach ( $products as $product ) {
+		ApiClay_WP_Test_State::$wc_products[ $product->get_id() ] = $product;
+	}
+	return new ApiClay_Product_Updates( new ApiClay_Client() );
+}
+
+/**
+ * Preview of one value for product 1.
+ *
+ * @param ApiClay_Product_Updates $updates Tool.
+ * @param string                  $target  Save to.
+ * @param mixed                   $value   Value of the answer.
+ * @param array                   $rule    Price rule.
+ * @param string                  $money   Currency next to the price.
+ * @return array
+ */
+function apiclay_updates_check( $updates, $target, $value, $rule = array(), $money = '' ) {
+	$answer = $updates->check(
+		array(
+			'lines' => array( array( 'target' => $target, 'rule' => $rule, 'key' => 'Material' ) ),
+			'items' => array( array( 'id' => 1, 'values' => array( array( 0, $value, $money ) ) ) ),
+		)
+	);
+	return $answer['items'][0]['changes'][0];
+}
+
+/**
+ * Save values of one product.
+ *
+ * @param ApiClay_Product_Updates $updates Tool.
+ * @param string                  $run     Number of the update.
+ * @param int                     $id      Product ID.
+ * @param array                   $values  Place => exact value.
+ * @return array
+ */
+function apiclay_updates_save( $updates, $run, $id, $values ) {
+	$list = array();
+	foreach ( $values as $target => $value ) {
+		$list[] = array( 'target' => $target, 'key' => 'Material', 'value' => $value );
+	}
+	$answer = $updates->save( array( 'run' => $run, 'items' => array( array( 'id' => $id, 'values' => $list ) ) ) );
+	return $answer['items'][0];
+}
+
+apiclay_test(
+	'Updates: prices are read, changed and refused as in the Shopify app',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1, array( 'regular_price' => '10.00' ) ) ) );
+		$cases   = array(
+			array( 10, array( 'percent' => '40', 'ending' => '0.99' ), '14.99' ),
+			array( "1.299,00 \xE2\x82\xAC", array( 'rate' => '1.0001' ), '1299.13' ),
+			array( '$1,299.00', array(), '1299.00' ),
+			array( 12.5, array(), '12.50' ),
+		);
+		foreach ( $cases as $case ) {
+			$change = apiclay_updates_check( $updates, 'price', $case[0], $case[1] );
+			apiclay_assert_same( $case[2], isset( $change['exact'] ) ? $change['exact'] : $change['note'], 'price ' . $case[0] );
+		}
+		apiclay_assert_same( 1299.0, ApiClay_Pricing::read_price( "1.299,00 \xE2\x82\xAC" ), 'European writing' );
+		foreach ( array( 'call us', null, '', 0, true ) as $bad ) {
+			apiclay_assert( ! empty( apiclay_updates_check( $updates, 'price', $bad )['note'] ), 'refused: ' . wp_json_encode( $bad ) );
+		}
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'price', 5, array( 'amount' => '-5' ) )['note'] ), 'a price of 0 is refused' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'price', 12, array(), 'EUR' )['note'] ), 'another currency needs a rate' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'price', "12 \xE2\x82\xAC" )['note'] ), 'a sign of another currency needs a rate' );
+		apiclay_assert_same( '24.00', apiclay_updates_check( $updates, 'price', 12, array( 'rate' => '2' ), 'EUR' )['exact'], 'rate for another currency' );
+		apiclay_assert_same( '12.00', apiclay_updates_check( $updates, 'price', 12, array( 'rate' => '2' ), 'USD' )['exact'], 'no rate for the own currency' );
+		apiclay_assert_same( true, apiclay_updates_check( $updates, 'price', '10' )['same'], 'equal prices' );
+		apiclay_assert_same( true, apiclay_updates_check( $updates, 'price', '21' )['far'], 'more than double' );
+		apiclay_assert_same( true, apiclay_updates_check( $updates, 'price', '4.99' )['far'], 'less than half' );
+		apiclay_assert_same( 0, ApiClay_WP_Test_State::$wc_products[1]->saves, 'a preview saves nothing' );
+		apiclay_assert_same( '10.00', ApiClay_WP_Test_State::$wc_products[1]->get_regular_price(), 'a preview changes nothing' );
+	}
+);
+
+apiclay_test(
+	'Updates: a currency sign in the price counts when no currency is given',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1, array( 'regular_price' => '10.00' ) ) ) );
+		$signs   = array(
+			'EUR' => "\xE2\x82\xAC",
+			'GBP' => "\xC2\xA3",
+			'INR' => "\xE2\x82\xB9",
+		);
+		foreach ( $signs as $code => $sign ) {
+			$change = apiclay_updates_check( $updates, 'price', $sign . '12.00' );
+			apiclay_assert_same( "This price is in {$code} and your store sells in USD. Fill in the exchange rate.", $change['note'], $code . ' without a rate' );
+			apiclay_assert_same( '24.00', apiclay_updates_check( $updates, 'price', $sign . '12.00', array( 'rate' => '2' ) )['exact'], $code . ' with a rate' );
+			apiclay_assert_same( '12.00', apiclay_updates_check( $updates, 'price', $sign . '12.00', array( 'rate' => '2' ), 'USD' )['exact'], 'the currency field counts more than the sign' );
+		}
+		foreach ( array( '$12.00', '12.00 kr' ) as $unknown ) {
+			apiclay_assert_same( '12.00', apiclay_updates_check( $updates, 'price', $unknown )['exact'], 'unknown: ' . $unknown );
+			apiclay_assert_same( '24.00', apiclay_updates_check( $updates, 'price', $unknown, array( 'rate' => '2' ) )['exact'], 'unknown with a rate: ' . $unknown );
+		}
+	}
+);
+
+apiclay_test(
+	'Updates: weights, stock and barcodes are read with care',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1 ) ) );
+		apiclay_assert_same( '0.5', apiclay_updates_check( $updates, 'weight', '500 g' )['exact'], 'grams to kilograms' );
+		apiclay_assert_same( '1.5', apiclay_updates_check( $updates, 'weight', '1,5 kg' )['exact'], 'decimal comma' );
+		apiclay_assert_same( '100', apiclay_updates_check( $updates, 'weight', 100 )['exact'], 'zeros of a whole number stay' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'weight', '1,299' )['note'] ), 'two meanings' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'weight', '3 stone' )['note'] ), 'unknown unit' );
+		apiclay_assert_same( '1200', apiclay_updates_check( $updates, 'stock', '1,200' )['exact'], 'thousands' );
+		apiclay_assert_same( '0', apiclay_updates_check( $updates, 'stock', 0 )['exact'], 'sold out is a value' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'stock', -2 )['note'] ), 'negative stock' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'stock', 'in stock' )['note'] ), 'stock in words' );
+		apiclay_assert_same( '4006381333931', apiclay_updates_check( $updates, 'barcode', ' 4006381333931 ' )['exact'], 'barcode' );
+	}
+);
+
+apiclay_test(
+	'Updates: a sale price stays below the regular price',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1, array( 'regular_price' => '10.00', 'sale_price' => '8.00' ) ) ) );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'sale_price', 10 )['note'] ), 'sale price as high as the price' );
+		apiclay_assert( ! empty( apiclay_updates_check( $updates, 'price', 8 )['note'] ), 'price as low as the sale price' );
+		$done = apiclay_updates_save( $updates, 'r1', 1, array( 'price' => '20.00', 'sale_price' => '15.00' ) );
+		apiclay_assert_same( 2, $done['saved'], 'both together' );
+		apiclay_assert_same( '15.00', wc_get_product( 1 )->get_sale_price(), 'sale price saved' );
+		$done = apiclay_updates_save( $updates, 'r1', 1, array( 'sale_price' => '25.00', 'title' => 'New' ) );
+		apiclay_assert_same( 1, $done['saved'], 'only the title' );
+		apiclay_assert_same( 1, count( $done['problems'] ), 'the sale price has its reason' );
+		apiclay_assert_same( 'New', wc_get_product( 1 )->get_name(), 'title saved' );
+	}
+);
+
+apiclay_test(
+	'Updates: a buy price needs the setting of WooCommerce and leaves the selling price alone',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1, array( 'regular_price' => '10.00' ) ) ) );
+		apiclay_updates_save( $updates, 'r1', 1, array( 'cost' => '4.00' ) );
+		apiclay_assert_same( 4.0, wc_get_product( 1 )->get_cogs_value(), 'cost saved' );
+		apiclay_assert_same( '10.00', wc_get_product( 1 )->get_regular_price(), 'price untouched' );
+		$updates->undo();
+		apiclay_assert_same( null, wc_get_product( 1 )->get_cogs_value(), 'no cost again' );
+
+		ApiClay_Stub_WC_Features::$on = false;
+		$answer                       = $updates->check( array( 'lines' => array( array( 'target' => 'cost' ) ), 'items' => array() ) );
+		ApiClay_Stub_WC_Features::$on = true;
+		apiclay_assert( is_wp_error( $answer ), 'refused while it is off' );
+	}
+);
+
+apiclay_test(
+	'Updates: codes are found with one query, in any case, with sizes and doubles',
+	function () {
+		global $wpdb;
+		$updates = apiclay_updates_store(
+			array(
+				new WC_Product( 1, array( 'sku' => 'ABC-1' ) ),
+				new WC_Product_Variation( 2, array( 'sku' => 'abc-2', 'parent_id' => 9 ), 'variation' ),
+				new WC_Product( 3, array( 'sku' => 'TWO' ) ),
+				new WC_Product( 4, array( 'sku' => 'two' ) ),
+				new WC_Product( 5, array( 'sku' => '77' ) ),
+			)
+		);
+		$found   = $updates->find( array( 'by' => 'sku', 'codes' => array( ' abc-1', 'ABC-2', 'Two', 77, 'gone', '' ) ) )['found'];
+		apiclay_assert_same( 1, count( $wpdb->queries ), 'one query' );
+		apiclay_assert_same( array( 1, 2, 3, 4, 5 ), array_column( $found, 'id' ), 'found products' );
+		apiclay_assert_same( 9, $found[1]['parent'], 'product of a size' );
+		apiclay_assert( is_wp_error( $updates->find( array( 'codes' => array_fill( 0, 201, 'a' ) ) ) ), 'too many codes' );
+	}
+);
+
+apiclay_test(
+	'Updates: a second save keeps the first old value, and undo puts every value back',
+	function () {
+		$updates = apiclay_updates_store(
+			array(
+				new WC_Product( 1, array( 'name' => 'Old', 'regular_price' => '10.00', 'description' => '<p>Old \\ text</p>', 'sku' => 'A' ) ),
+				new WC_Product_Variation( 2, array( 'regular_price' => '5.00', 'parent_id' => 9 ), 'variation' ),
+			)
+		);
+		$values  = array( 'title' => 'New', 'price' => '12.00', 'description' => '<p>New</p>', 'stock' => '7', 'meta' => 'Wool', 'weight' => '2' );
+		$done    = apiclay_updates_save( $updates, 'r1', 1, $values );
+		apiclay_assert_same( array(), $done['problems'], 'no problems' );
+		apiclay_assert_same( 6, $done['saved'], 'all saved' );
+		apiclay_assert_same( 'Wool', wc_get_product( 1 )->get_meta( 'Material' ), 'custom field' );
+		apiclay_assert_same( true, wc_get_product( 1 )->get_manage_stock(), 'stock is counted' );
+		$saves = wc_get_product( 1 )->saves;
+
+		$again = apiclay_updates_save( $updates, 'r1', 1, $values );
+		apiclay_assert_same( 6, $again['saved'], 'the second try says saved' );
+		apiclay_assert_same( $saves, wc_get_product( 1 )->saves, 'the second try writes nothing' );
+		apiclay_updates_save( $updates, 'r1', 1, array( 'price' => '13.00' ) );
+		apiclay_updates_save( $updates, 'r1', 2, array( 'price' => '6.00' ) );
+		apiclay_assert_same( array( 9 ), WC_Product_Variable::$synced, 'the product of a size is refreshed' );
+
+		$undo = $updates->undo();
+		apiclay_assert_same( array( 'back' => 2, 'left' => 0, 'skipped' => array() ), $undo, 'undo' );
+		$product = wc_get_product( 1 );
+		apiclay_assert_same( array( 'Old', '10.00', '<p>Old \\ text</p>', '', false ), array( $product->get_name(), $product->get_regular_price(), $product->get_description(), $product->get_weight(), $product->get_manage_stock() ), 'old values' );
+		apiclay_assert_same( false, $product->meta_exists( 'Material' ), 'a new custom field is gone' );
+		apiclay_assert_same( '5.00', wc_get_product( 2 )->get_regular_price(), 'old price of a size' );
+		apiclay_assert_same( '', get_post_meta( 1, ApiClay_Product_Updates::UNDO_META, true ), 'kept values are gone' );
+		apiclay_assert_same( false, get_option( ApiClay_Product_Updates::RUN_OPTION ), 'nothing left to undo' );
+	}
+);
+
+apiclay_test(
+	'Updates: undo leaves values that somebody else changed, and a new update replaces the old one',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1, array( 'name' => 'Old', 'regular_price' => '10.00' ) ), new WC_Product( 2, array( 'regular_price' => '10.00' ) ) ) );
+		apiclay_updates_save( $updates, 'r1', 2, array( 'price' => '11.00' ) );
+		apiclay_updates_save( $updates, 'r2', 1, array( 'price' => '12.00', 'title' => 'New' ) );
+		apiclay_assert_same( '', get_post_meta( 2, ApiClay_Product_Updates::UNDO_META, true ), 'only the last update is kept' );
+		wc_get_product( 1 )->set_regular_price( '15.00' );
+		$undo = $updates->undo();
+		apiclay_assert_same( 1, count( $undo['skipped'] ), 'the price is named' );
+		apiclay_assert_same( '15.00', wc_get_product( 1 )->get_regular_price(), 'the price of somebody else stays' );
+		apiclay_assert_same( 'Old', wc_get_product( 1 )->get_name(), 'the title is back' );
+		apiclay_assert_same( '11.00', wc_get_product( 2 )->get_regular_price(), 'the earlier update stays' );
+	}
+);
+
+apiclay_test(
+	'Updates: wrong targets, other people and used SKUs are refused',
+	function () {
+		$updates = apiclay_updates_store( array( new WC_Product( 1, array( 'sku' => 'A' ) ), new WC_Product( 2, array( 'sku' => 'B' ) ), new WC_Product_Variation( 3, array( 'parent_id' => 9 ), 'variation' ) ) );
+		apiclay_assert_same( 0, apiclay_updates_save( $updates, 'r1', 1, array( 'sku' => 'B' ) )['saved'], 'SKU of another product' );
+		apiclay_assert_same( 0, apiclay_updates_save( $updates, 'r1', 3, array( 'title' => 'X' ) )['saved'], 'title of a size' );
+		apiclay_assert_same( 0, apiclay_updates_save( $updates, 'r1', 1, array( 'status' => 'draft' ) )['saved'], 'unknown place' );
+		apiclay_assert_same( 0, apiclay_updates_save( $updates, 'r1', 1, array( 'title' => ' ' ) )['saved'], 'an empty value' );
+		$hidden = $updates->save( array( 'run' => 'r1', 'items' => array( array( 'id' => 1, 'values' => array( array( 'target' => 'meta', 'key' => '_price', 'value' => '1' ) ) ) ) ) );
+		apiclay_assert_same( 0, $hidden['items'][0]['saved'], 'a hidden field' );
+		ApiClay_WP_Test_State::$caps['edit_post'] = false;
+		apiclay_assert_same( 0, apiclay_updates_save( $updates, 'r1', 1, array( 'title' => 'X' ) )['saved'], 'no right to edit' );
+		apiclay_assert_same( 0, wc_get_product( 1 )->saves, 'nothing was saved' );
+		apiclay_assert_same( false, get_option( ApiClay_Product_Updates::RUN_OPTION ), 'no update was started' );
+	}
+);
+
 echo "\nResults: {$passed} passed, {$failed} failed.\n";
 exit( $failed > 0 ? 1 : 0 );

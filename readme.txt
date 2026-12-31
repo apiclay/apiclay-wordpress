@@ -4,7 +4,7 @@ Tags: rest api, api connector, web scraper, woocommerce, gutenberg
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,7 +19,7 @@ ApiClay connects your WordPress site to the REST APIs on [ApiClay](https://apicl
 * **Widgets**: choose an API, choose how its data looks, and add it to a page with the ApiClay Data block or a shortcode.
 * **Read websites**: turn web pages into clean text and save them as drafts.
 * **Content**: make drafts from the items of an API answer, such as news, recipes or events.
-* **WooCommerce**: add products from links, change many prices with a preview and undo, and fill in missing product details.
+* **WooCommerce**: add products from links, update products you already have from an API or web pages, change many prices with a preview and undo, and fill in missing product details.
 * **Monitors**: get an email, or update a product, when a price or another value changes.
 * **Publisher Bridge**: offer your own posts or products as a read-only API, and list it on ApiClay if you like.
 
@@ -99,6 +99,9 @@ Deactivating it pauses the monitors made on this site, so they use no credits. D
 
 == Changelog ==
 
+= 1.2.0 =
+* WooCommerce: "Update existing products" brings prices, buy prices, stock, texts and other details from an API or web pages to products you already have. Products are matched by SKU or barcode, you see old and new values before saving, and you can put the old values back.
+
 = 1.1.0 =
 * New tabs on the ApiClay page: Home, Widgets, Read websites, Content, WooCommerce, Monitors and Settings. All earlier settings and tools stay in the Settings tab.
 * Search box for APIs, with "Paste cURL", in every form and in the ApiClay Data block.
@@ -113,6 +116,9 @@ Deactivating it pauses the monitors made on this site, so they use no credits. D
 * First release: shortcodes, the ApiClay Data block, URL Importer, Publisher Bridge and WooCommerce hooks.
 
 == Upgrade Notice ==
+
+= 1.2.0 =
+Adds "Update existing products" for WooCommerce. Your settings, shortcodes and blocks keep working.
 
 = 1.1.0 =
 Adds tools for widgets, web pages, content, products and monitors. Your settings, shortcodes and blocks keep working.

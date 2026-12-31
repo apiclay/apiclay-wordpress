@@ -316,7 +316,7 @@ class ApiClay_Store {
 	 * @param bool  $check_user False for a monitor, which has no person.
 	 * @return WC_Product|WP_Error
 	 */
-	private function editable( $id, $check_user = true ) {
+	public function editable( $id, $check_user = true ) {
 		$product = wc_get_product( absint( $id ) );
 		if ( ! $product || 'trash' === $product->get_status() ) {
 			return new WP_Error( 'apiclay_no_product', __( 'This product does not exist any more.', 'apiclay' ) );
@@ -333,7 +333,7 @@ class ApiClay_Store {
 	 * @param WC_Product $product Product.
 	 * @return string
 	 */
-	private static function title( $product ) {
+	public static function title( $product ) {
 		$title = wp_strip_all_tags( $product->get_name() );
 		if ( $product->is_type( 'variation' ) ) {
 			$options = wp_strip_all_tags( wc_get_formatted_variation( $product, true, false ) );
@@ -352,7 +352,7 @@ class ApiClay_Store {
 	 * @param int   $limit Products on one page.
 	 * @return array|WP_Error
 	 */
-	private static function product_query( $input, $page, $limit ) {
+	public static function product_query( $input, $page, $limit ) {
 		$which = isset( $input['which'] ) ? sanitize_key( (string) $input['which'] ) : 'all';
 		$value = isset( $input['value'] ) ? sanitize_text_field( (string) $input['value'] ) : '';
 		$query = array(
@@ -506,7 +506,7 @@ class ApiClay_Store {
 	 * @param array $parents Product ID => true.
 	 * @return void
 	 */
-	private static function refresh_parents( $parents ) {
+	public static function refresh_parents( $parents ) {
 		foreach ( array_keys( $parents ) as $parent_id ) {
 			WC_Product_Variable::sync( $parent_id );
 			wc_delete_product_transients( $parent_id );
@@ -717,7 +717,7 @@ class ApiClay_Store {
 	 * @param string     $from    Which detail.
 	 * @return string
 	 */
-	private static function product_value( $product, $from ) {
+	public static function product_value( $product, $from ) {
 		switch ( $from ) {
 			case 'name':
 				return self::title( $product );

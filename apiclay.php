@@ -3,7 +3,7 @@
  * Plugin Name:       ApiClay - REST API Connector & Web Extractor for WooCommerce
  * Plugin URI:        https://apiclay.com
  * Description:       Show live API data on your pages, turn web pages into drafts, add and update WooCommerce products, and get an email when a price changes.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Requires at least: 6.3
  * Requires PHP:      7.4
  * Author:            ApiClay Team
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'APICLAY_VERSION' ) ) {
-	define( 'APICLAY_VERSION', '1.1.0' );
+	define( 'APICLAY_VERSION', '1.2.0' );
 }
 
 if ( ! defined( 'APICLAY_PLUGIN_FILE' ) ) {
@@ -64,6 +64,7 @@ require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-product-reader.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-content.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-widgets.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-store.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-product-updates.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-monitors.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-tools.php';
 

@@ -26,6 +26,8 @@ function apiclay_uninstall_cleanup_site() {
 	delete_option( 'apiclay_widgets' );
 	delete_option( 'apiclay_price_undo' );
 	delete_option( 'apiclay_fill_jobs' );
+	delete_option( 'apiclay_update_run' );
+	delete_post_meta_by_key( '_apiclay_update_undo' );
 	delete_option( 'apiclay_monitor_rules' );
 	delete_option( 'apiclay_monitor_notes' );
 	delete_option( 'apiclay_monitor_secret' );

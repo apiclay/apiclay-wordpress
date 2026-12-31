@@ -238,6 +238,17 @@ if ( ! class_exists( 'WP_Query' ) ) {
 			$status  = isset( $args['post_status'] ) ? $args['post_status'] : 'publish';
 			$matched = array();
 
+			if ( isset( $args['meta_key'], $args['fields'] ) ) {
+				foreach ( ApiClay_WP_Test_State::$post_meta as $id => $meta ) {
+					if ( isset( $meta[ $args['meta_key'] ] ) ) {
+						$this->posts[] = $id;
+					}
+				}
+				$this->found_posts = count( $this->posts );
+				$this->posts       = array_slice( $this->posts, 0, (int) $args['posts_per_page'] );
+				return;
+			}
+
 			foreach ( ApiClay_WP_Test_State::$posts as $post ) {
 				if ( $post->post_type !== $type || $post->post_status !== $status ) {
 					continue;
@@ -721,7 +732,8 @@ function get_edit_post_link( $id ) {
 }
 
 function update_post_meta( $post_id, $meta_key, $meta_value ) {
-	ApiClay_WP_Test_State::$post_meta[ (int) $post_id ][ $meta_key ] = $meta_value;
+	// WordPress takes slashed values here.
+	ApiClay_WP_Test_State::$post_meta[ (int) $post_id ][ $meta_key ] = wp_unslash( $meta_value );
 	return true;
 }
 
@@ -791,4 +803,205 @@ function wc_get_order( $id ) {
 
 function get_woocommerce_currency() {
 	return 'USD';
+}
+
+function delete_post_meta( $post_id, $meta_key ) {
+	unset( ApiClay_WP_Test_State::$post_meta[ (int) $post_id ][ $meta_key ] );
+	return true;
+}
+
+function delete_post_meta_by_key( $meta_key ) {
+	foreach ( array_keys( ApiClay_WP_Test_State::$post_meta ) as $id ) {
+		unset( ApiClay_WP_Test_State::$post_meta[ $id ][ $meta_key ] );
+	}
+	return true;
+}
+
+function wpautop( $text ) {
+	return '' === trim( $text ) ? '' : ( 0 === strpos( $text, '<' ) ? $text : '<p>' . $text . '</p>' );
+}
+function _prime_post_caches( $ids, $terms = true, $meta = true ) {}
+function wp_get_post_parent_id( $id ) {
+	$product = wc_get_product( $id );
+	return $product ? $product->get_parent_id() : 0;
+}
+function taxonomy_exists( $taxonomy ) {
+	return false;
+}
+function sanitize_title( $title ) {
+	return trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( (string) $title ) ), '-' );
+}
+
+// Products that can be changed, for "Update existing products".
+class WC_Data_Exception extends Exception {}
+
+class WC_Product {
+	public $type  = 'simple';
+	public $saves = 0;
+	public $props = array();
+	public $meta  = array();
+
+	public function __construct( $id, $props = array(), $type = 'simple' ) {
+		$this->type  = $type;
+		$this->props = $props + array(
+			'id'                => $id,
+			'parent_id'         => 0,
+			'status'            => 'publish',
+			'name'              => 'Product ' . $id,
+			'sku'               => '',
+			'global_unique_id'  => '',
+			'regular_price'     => '',
+			'sale_price'        => '',
+			'cogs_value'        => null,
+			'description'       => '',
+			'short_description' => '',
+			'weight'            => '',
+			'length'            => '',
+			'width'             => '',
+			'height'            => '',
+			'manage_stock'      => false,
+			'stock_quantity'    => null,
+			'stock_status'      => 'instock',
+			'attributes'        => array(),
+		);
+	}
+
+	public function __call( $name, $args ) {
+		$prop = substr( $name, 4 );
+		if ( ! array_key_exists( $prop, $this->props ) ) {
+			throw new RuntimeException( 'Unknown product method ' . $name );
+		}
+		if ( 0 === strpos( $name, 'set_' ) ) {
+			$this->props[ $prop ] = $args[0];
+			return null;
+		}
+		return $this->props[ $prop ];
+	}
+
+	public function set_global_unique_id( $value ) {
+		$this->props['global_unique_id'] = $value;
+	}
+
+	public function set_sku( $value ) {
+		if ( ! wc_product_has_unique_sku( $this->props['id'], $value ) ) {
+			throw new WC_Data_Exception( 'Invalid or duplicated SKU.' );
+		}
+		$this->props['sku'] = $value;
+	}
+
+	public function is_type( $type ) {
+		return in_array( $this->type, (array) $type, true );
+	}
+
+	public function meta_exists( $key ) {
+		return array_key_exists( $key, $this->meta );
+	}
+
+	public function get_meta( $key ) {
+		return $this->meta_exists( $key ) ? $this->meta[ $key ] : '';
+	}
+
+	public function update_meta_data( $key, $value ) {
+		$this->meta[ $key ] = $value;
+	}
+
+	public function delete_meta_data( $key ) {
+		unset( $this->meta[ $key ] );
+	}
+
+	public function save() {
+		++$this->saves;
+		// WooCommerce ends a sale that is not below the regular price.
+		if ( '' !== $this->props['sale_price'] && (float) $this->props['sale_price'] >= (float) $this->props['regular_price'] ) {
+			$this->props['sale_price'] = '';
+		}
+		ApiClay_WP_Test_State::$wc_products[ $this->props['id'] ] = clone $this;
+	}
+}
+
+class WC_Product_Variation extends WC_Product {
+	public function get_cogs_value_is_additive() {
+		return false;
+	}
+}
+
+class WC_Product_Variable {
+	public static $synced = array();
+
+	public static function sync( $id ) {
+		self::$synced[] = $id;
+	}
+}
+
+class ApiClay_Stub_WC_Features {
+	public static $on = true;
+
+	public static function feature_is_enabled( $name ) {
+		return self::$on && 'cost_of_goods_sold' === $name;
+	}
+}
+class_alias( 'ApiClay_Stub_WC_Features', 'Automattic\WooCommerce\Utilities\FeaturesUtil' );
+
+// Answers the one query that finds products by SKU.
+class ApiClay_Stub_WPDB {
+	public $posts   = 'wp_posts';
+	public $prefix  = 'wp_';
+	public $queries = array();
+
+	public function prepare( $sql, ...$args ) {
+		return array( $sql, is_array( $args[0] ) ? $args[0] : $args );
+	}
+
+	public function get_results( $query ) {
+		$this->queries[] = $query;
+		$rows            = array();
+		foreach ( ApiClay_WP_Test_State::$wc_products as $id => $product ) {
+			if ( in_array( strtolower( $product->get_sku() ), array_map( 'strtolower', $query[1] ), true ) ) {
+				$rows[] = (object) array(
+					'id'     => (string) $id,
+					'parent' => (string) $product->get_parent_id(),
+					'type'   => $product->is_type( 'variation' ) ? 'product_variation' : 'product',
+					'sku'    => $product->get_sku(),
+					'code'   => $product->get_sku(),
+				);
+			}
+		}
+		return $rows;
+	}
+}
+
+function wc_product_has_unique_sku( $id, $sku ) {
+	foreach ( ApiClay_WP_Test_State::$wc_products as $other => $product ) {
+		if ( (int) $other !== (int) $id && '' !== $sku && $product->get_sku() === $sku ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function wc_strtolower( $text ) {
+	return mb_strtolower( (string) $text );
+}
+function wc_get_price_decimals() {
+	return 2;
+}
+function wc_format_localized_price( $price ) {
+	return (string) $price;
+}
+function wc_float_to_string( $number ) {
+	return (string) $number;
+}
+function wc_stock_amount( $amount ) {
+	return (int) $amount;
+}
+function wc_get_weight( $weight, $to, $from = '' ) {
+	$grams = array( 'kg' => 1000, 'g' => 1 );
+	return $weight * $grams[ $from ] / $grams[ $to ];
+}
+function wc_delete_product_transients( $id ) {}
+function wc_get_formatted_variation( $product, $flat = false, $names = true ) {
+	return '';
+}
+function get_woocommerce_currencies() {
+	return array( 'USD' => 'US dollar', 'EUR' => 'Euro', 'GBP' => 'Pound', 'INR' => 'Indian rupee' );
 }

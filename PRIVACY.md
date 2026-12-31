@@ -28,6 +28,7 @@ A widget keeps a short-lived pass in the browser's `sessionStorage`. The browser
 - Your API key and your own proxy login, in the WordPress database. They are not sent to visitors. After you save them, only a few characters of the API key are shown, and the proxy password is not shown.
 - A hash of the Publisher token, not the token itself.
 - Saved widgets, monitors, bulk jobs, and the old prices needed for undo.
+- The old values of the last product update, saved on each changed product until you undo it or start another one. Deleting the plugin removes them.
 - Answers of APIs, in the WordPress cache for the time you set.
 - Details that you save on posts, products and orders.
 

@@ -197,6 +197,7 @@ class ApiClay_Tools {
 				'tag'      => self::term_choices( 'product_tag' ),
 				'brand'    => self::term_choices( 'product_brand' ),
 			);
+			$data['update']   = ApiClay_Product_Updates::features();
 		}
 		wp_add_inline_script( 'apiclay-tools', 'window.apiclayTools = ' . wp_json_encode( $data, JSON_HEX_TAG | JSON_HEX_AMP ) . ';', 'before' );
 	}
@@ -270,7 +271,7 @@ class ApiClay_Tools {
 		$input = isset( $_POST['input'] ) ? json_decode( wp_unslash( $_POST['input'] ), true ) : array();
 		$input = is_array( $input ) ? $input : array();
 
-		$tools = array(
+		$tools   = array(
 			'status'         => 'tool_status',
 			'prices'         => 'tool_prices',
 			'search'         => 'tool_search',
@@ -287,7 +288,7 @@ class ApiClay_Tools {
 			'monitor_create' => 'tool_monitor_create',
 			'monitor_do'     => 'tool_monitor_do',
 		);
-		$store = array(
+		$store   = array(
 			'product_read'   => 'read_product',
 			'product_create' => 'create_product',
 			'product_find'   => 'find_products',
@@ -299,6 +300,15 @@ class ApiClay_Tools {
 			'fill_jobs'      => 'fill_jobs',
 			'fill_do'        => 'fill_control',
 			'fill_results'   => 'fill_results',
+		);
+		$updates = array(
+			'update_find'   => 'find',
+			'update_list'   => 'products',
+			'update_no_sku' => 'without_sku',
+			'update_page'   => 'read_page',
+			'update_check'  => 'check',
+			'update_save'   => 'save',
+			'update_undo'   => 'undo',
 		);
 
 		// Reading a page can take up to two minutes.
@@ -313,6 +323,8 @@ class ApiClay_Tools {
 			$result = $shop->set_description( $input, $this->importer );
 		} elseif ( class_exists( 'WooCommerce' ) && isset( $store[ $tool ] ) ) {
 			$result = call_user_func( array( new ApiClay_Store( $this->client ), $store[ $tool ] ), $input );
+		} elseif ( class_exists( 'WooCommerce' ) && isset( $updates[ $tool ] ) ) {
+			$result = call_user_func( array( new ApiClay_Product_Updates( $this->client ), $updates[ $tool ] ), $input );
 		} else {
 			$result = new WP_Error( 'apiclay_unknown', __( 'Unknown action.', 'apiclay' ) );
 		}

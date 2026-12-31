@@ -12,7 +12,7 @@ The **ApiClay** page in WordPress has these tabs:
 | Widgets | Choose an API and how its data looks, then use it on any page. |
 | Read websites | Read web pages as clean text and save them as drafts. |
 | Content | Make drafts from the items of an API answer, such as news or recipes. |
-| WooCommerce | Add products from links, change many prices at once, and fill in missing product details. |
+| WooCommerce | Add products from links, update products you already have from an API or web pages, change many prices at once, and fill in missing product details. |
 | Monitors | Get an email, or update a product, when an API's answer changes. |
 | Settings | API key, caching, allowed routes, proxy, and tools for developers. |
 

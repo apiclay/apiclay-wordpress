@@ -1256,24 +1256,34 @@
 
 	/* WooCommerce */
 
-	function whichProducts( withImported ) {
+	function whichProducts( withImported, withSkus ) {
+		var skus  = h( 'textarea', { rows: '3', placeholder: 'ABC-1' } );
+		var many  = field( __( 'SKUs', 'apiclay' ), skus, __( 'One on each line.', 'apiclay' ), true );
 		var value = select( [], '' );
 		var row   = field( __( 'Name', 'apiclay' ), value );
 		var which = select( [
 			[ 'all', __( 'All products', 'apiclay' ) ], [ 'category', __( 'One category', 'apiclay' ) ], [ 'tag', __( 'One tag', 'apiclay' ) ],
 			page.terms.brand.length ? [ 'brand', __( 'One brand', 'apiclay' ) ] : null,
 			withImported ? [ 'imported', __( 'Products added from links', 'apiclay' ) ] : null,
+			withSkus ? [ 'skus', __( 'Only these SKUs', 'apiclay' ) ] : null,
 		].filter( Boolean ), 'all', change );
 		function change() {
 			// Each one is [ number, name ], because two categories can have the same name.
 			var names  = page.terms[ which.value ];
-			row.hidden = ! names;
+			row.hidden  = ! names;
+			many.hidden = which.value !== 'skus';
 			setOptions( value, names && names.length ? names : [ [ '', __( 'None in your store', 'apiclay' ) ] ], names && names.length ? names[ 0 ][ 0 ] : '' );
 		}
 		change();
 		return {
-			nodes: [ field( __( 'Which products?', 'apiclay' ), which ), row ],
-			read: function () { return { which: which.value, value: row.hidden ? '' : value.value }; },
+			nodes: [ field( __( 'Which products?', 'apiclay' ), which ), row ].concat( withSkus ? [ many ] : [] ),
+			read: function () {
+				var choice = { which: which.value, value: row.hidden ? '' : value.value };
+				if ( which.value === 'skus' ) {
+					choice.skus = skus.value.split( '\n' ).map( function ( sku ) { return sku.trim(); } ).filter( function ( sku, i, all ) { return sku && all.indexOf( sku ) === i; } );
+				}
+				return choice;
+			},
 		};
 	}
 
@@ -1573,29 +1583,37 @@
 		);
 	}
 
-	function fillProducts() {
-		var which   = whichProducts( true );
-		var sources = [
+	// Each input of an API takes a fixed text or a detail of the product.
+	function fromProduct( row, input, one ) {
+		var from = select( [
+			[ 'text', __( 'The same text for all', 'apiclay' ) ],
 			[ 'name', __( 'Product name', 'apiclay' ) ], [ 'sku', 'SKU' ], [ 'barcode', __( 'Barcode (GTIN, EAN, UPC)', 'apiclay' ) ], [ 'brand', __( 'Brand', 'apiclay' ) ],
 			[ 'price', __( 'Price', 'apiclay' ) ], [ 'link', __( 'Link it was added from', 'apiclay' ) ], [ 'id', __( 'Product number', 'apiclay' ) ],
-		];
-		// Each input takes a fixed text or a detail of the product.
-		var api     = routeForm( { extend: function ( row, input, one ) {
-			var from = select( [ [ 'text', __( 'The same text for all', 'apiclay' ) ] ].concat( sources ), 'text', function () {
-				input.dataset.from = from.value === 'text' ? '' : from.value;
-				input.hidden       = from.value !== 'text';
-			} );
-			from.setAttribute( 'aria-label', one.name );
-			if ( /^(q|query|name|title|product|keyword|search|term)$/i.test( one.name ) ) {
-				from.value = 'name';
-			} else if ( /barcode|upc|ean|gtin/i.test( one.name ) ) {
-				from.value = 'barcode';
-			} else if ( /^sku$/i.test( one.name ) ) {
-				from.value = 'sku';
-			}
-			from.dispatchEvent( new Event( 'change' ) );
-			input.before( from );
-		} } );
+		], 'text', function () {
+			input.dataset.from = from.value === 'text' ? '' : from.value;
+			input.hidden       = from.value !== 'text';
+		} );
+		from.setAttribute( 'aria-label', one.name );
+		if ( /^(q|query|name|title|product|keyword|search|term)$/i.test( one.name ) ) {
+			from.value = 'name';
+		} else if ( /barcode|upc|ean|gtin/i.test( one.name ) ) {
+			from.value = 'barcode';
+		} else if ( /^sku$/i.test( one.name ) ) {
+			from.value = 'sku';
+		}
+		from.dispatchEvent( new Event( 'change' ) );
+		input.before( from );
+	}
+
+	function inputsOf( api, call ) {
+		return Array.prototype.map.call( api.inputs.querySelectorAll( '[data-name]' ), function ( input ) {
+			return { name: input.dataset.name, from: input.dataset.from || 'text', value: input.dataset.from ? '' : ( call.params[ input.dataset.name ] === undefined ? '' : call.params[ input.dataset.name ] ) };
+		} );
+	}
+
+	function fillProducts() {
+		var which   = whichProducts( true );
+		var api     = routeForm( { extend: fromProduct } );
 		var status  = statusLine();
 		var say     = statusLine();
 		var saves   = h( 'div', { class: 'ac-wide' } );
@@ -1641,9 +1659,7 @@
 
 		function read() {
 			var call   = api.read( true );
-			var inputs = Array.prototype.map.call( api.inputs.querySelectorAll( '[data-name]' ), function ( input ) {
-				return { name: input.dataset.name, from: input.dataset.from || 'text', value: input.dataset.from ? '' : ( call.params[ input.dataset.name ] === undefined ? '' : call.params[ input.dataset.name ] ) };
-			} );
+			var inputs = inputsOf( api, call );
 			var choice = which.read();
 			return {
 				which: choice.which, value: choice.value, route: call.route, method: call.method, inputs: inputs, price_rule: rule.read(), max_credits: limit.value,
@@ -1813,8 +1829,1047 @@
 		);
 	}
 
+	/* Update existing products */
+
+	// A name of a field can hold spaces and dots, as in the head of a table, so a place is kept as a list of keys.
+	function valueOf( data, keys ) {
+		return keys.reduce( function ( value, key ) {
+			return value !== null && typeof value === 'object' && Object.prototype.hasOwnProperty.call( value, key ) ? value[ key ] : undefined;
+		}, data );
+	}
+
+	function placeName( keys ) {
+		return keys.reduce( function ( path, key ) { return join( path, key, typeof key === 'number' ); }, '' ) || __( 'the whole answer', 'apiclay' );
+	}
+
+	function walkAnswer( data, inList, visit ) {
+		var left = 2000;
+		( function walk( value, keys ) {
+			if ( --left < 0 || keys.length > 6 ) {
+				return;
+			}
+			visit( value, keys );
+			if ( value === null || typeof value !== 'object' ) {
+				return;
+			}
+			var list = Array.isArray( value );
+			( list ? value.slice( 0, inList ).map( function ( _one, i ) { return i; } ) : Object.keys( value ) ).forEach( function ( key ) {
+				walk( value[ key ], keys.concat( [ key ] ) );
+			} );
+		} )( data, [] );
+	}
+
+	// Lists of records in an answer, the longest first.
+	function listsIn( data ) {
+		var out = [];
+		walkAnswer( data, 10, function ( value, keys ) {
+			if ( Array.isArray( value ) && value.some( function ( one ) { return one !== null && typeof one === 'object' && ! Array.isArray( one ); } ) ) {
+				out.push( { keys: keys, count: value.length } );
+			}
+		} );
+		return out.sort( function ( a, b ) { return b.count - a.count; } ).slice( 0, 30 ).map( function ( one ) {
+			/* translators: %d: number of items. */
+			return [ JSON.stringify( one.keys ), placeName( one.keys ) + ' (' + sprintf( _n( 'list of %d', 'list of %d', one.count, 'apiclay' ), one.count ) + ')' ];
+		} );
+	}
+
+	// Fields of the first items, because one item can lack a field that another has.
+	function fieldsIn( items ) {
+		var seen = {};
+		var out  = [];
+		items.slice( 0, 20 ).forEach( function ( item ) {
+			walkAnswer( item, 3, function ( value, keys ) {
+				var id = JSON.stringify( keys );
+				if ( seen[ id ] || out.length >= 300 || isBlank( value ) || ( ! keys.length && typeof value === 'object' ) ) {
+					return;
+				}
+				seen[ id ] = true;
+				out.push( [ id, placeName( keys ) + ' (' + short( value, 50 ) + ')' ] );
+			} );
+		} );
+		return out;
+	}
+
+	function isBlank( value ) {
+		return value === undefined || value === null || ( typeof value === 'string' && ! value.trim() ) || ( typeof value === 'object' && ! Object.keys( value ).length );
+	}
+
+	// Currency that is written next to a price, or around it.
+	function currencyAt( data, keys ) {
+		for ( var i = keys.length - 1; i >= 0; i-- ) {
+			var around = valueOf( data, keys.slice( 0, i ) );
+			var name   = around && typeof around === 'object' && ! Array.isArray( around ) ? Object.keys( around ).filter( function ( key ) {
+				return /^(price[_-]?)?currency([_-]?code)?$/i.test( key ) && typeof around[ key ] === 'string' && /^[a-z]{3}$/i.test( around[ key ].trim() );
+			} )[ 0 ] : null;
+			if ( name ) {
+				return around[ name ].trim().toUpperCase();
+			}
+		}
+		return '';
+	}
+
+	function codeKey( code ) {
+		return typeof code === 'string' || typeof code === 'number' ? String( code ).trim().toLowerCase() : '';
+	}
+
+	// Parts of a list for one request each: some items, and not too much text.
+	function batches( items, most ) {
+		var out  = [];
+		var size = 0;
+		items.forEach( function ( item ) {
+			var length = JSON.stringify( item ).length;
+			if ( ! out.length || out[ out.length - 1 ].length >= most || size + length > 400000 ) {
+				out.push( [] );
+				size = 0;
+			}
+			out[ out.length - 1 ].push( item );
+			size += length;
+		} );
+		return out;
+	}
+
+	// Names and CSS selectors of values on a page.
+	function selectorFields( firstName ) {
+		var rows = [];
+		var box  = h( 'div', { class: 'ac-wide' } );
+		function add( name ) {
+			var one = { name: h( 'input', { type: 'text', maxlength: '40', value: typeof name === 'string' ? name : '', placeholder: 'cost' } ), css: h( 'input', { type: 'text', placeholder: '.price' } ) };
+			one.node = h( 'div', { class: 'ac-fields ac-save' }, field( __( 'Name of the value', 'apiclay' ), one.name ), field( __( 'CSS selector', 'apiclay' ), one.css, __( 'To read an attribute, add @ and its name, such as meta.price@content.', 'apiclay' ) ),
+				h( 'button', { type: 'button', class: 'ac-small', text: __( 'Remove', 'apiclay' ), onclick: function () {
+					rows.splice( rows.indexOf( one ), 1 );
+					one.node.remove();
+				} } ) );
+			rows.push( one );
+			box.append( one.node );
+		}
+		if ( firstName ) {
+			add( firstName );
+		}
+		return {
+			node: h( 'div', { class: 'ac-wide' }, box, h( 'button', { type: 'button', class: 'ac-small', text: __( 'Add a value with a CSS selector', 'apiclay' ), onclick: add } ) ),
+			read: function () {
+				var seen = {};
+				return rows.filter( function ( one ) { return one.name.value.trim() || one.css.value.trim(); } ).map( function ( one ) {
+					var name = one.name.value.trim().replace( /[^A-Za-z0-9_]+/g, '_' ).replace( /^(?=\d)/, '_' );
+					var css  = one.css.value.trim();
+					var attr = /\s*@([A-Za-z_:][A-Za-z0-9_:.-]*)$/.exec( css );
+					css      = attr ? css.slice( 0, attr.index ) : css;
+					if ( ! name || ! css ) {
+						throw new Error( __( 'Each value needs a name and a CSS selector.', 'apiclay' ) );
+					}
+					if ( seen[ name ] ) {
+						/* translators: %s: name of a value. */
+						throw new Error( sprintf( __( 'Two values have the name "%s".', 'apiclay' ), name ) );
+					}
+					seen[ name ] = true;
+					return { name: name, css: css, attr: attr ? attr[ 1 ] : '' };
+				} );
+			},
+		};
+	}
+
+	function updateProducts() {
+		var can      = page.update || {};
+		var which    = whichProducts( true, true );
+		var from     = select( [
+			[ 'list_api', __( 'One API answer with many products', 'apiclay' ) ],
+			[ 'list_page', __( 'One web page with many products', 'apiclay' ) ],
+			[ 'each_page', __( 'A web page for each product', 'apiclay' ) ],
+			[ 'each_api', __( 'An API call for each product', 'apiclay' ) ],
+		], 'list_api', change );
+		var listApi  = routeForm();
+		var eachApi  = routeForm( { extend: fromProduct } );
+		var listUrl  = h( 'input', { type: 'url', placeholder: 'https://example.com/price-list' } );
+		var find     = select( [ [ 'auto', __( 'Tables, lists and data in the page, found by themselves', 'apiclay' ) ], [ 'css', __( 'CSS selectors that I type', 'apiclay' ) ] ], 'auto', change );
+		var rowCss   = h( 'input', { type: 'text', placeholder: '.product' } );
+		var listCss  = selectorFields( 'sku' );
+		var eachCss  = selectorFields( '' );
+		var linkFrom = select( [
+			[ 'saved', __( 'The link that each product was added from', 'apiclay' ) ],
+			[ 'lines', __( 'Lines that I paste: SKU, link', 'apiclay' ) ],
+			[ 'pattern', __( 'One link with the SKU in it', 'apiclay' ) ],
+		], 'saved', change );
+		var lines    = h( 'textarea', { rows: '4', placeholder: 'ABC-1, https://example.com/abc-1' } );
+		var pattern  = h( 'input', { type: 'text', placeholder: 'https://example.com/p/{sku}' } );
+		var options  = check( __( 'Also each size and colour. Needed for their own prices, stock and SKUs. Each one is read separately.', 'apiclay' ), false );
+		var how      = howFields();
+		var status   = statusLine();
+		var note     = statusLine();
+		var say      = statusLine();
+		var answer   = h( 'div', { class: 'ac-results' } );
+		var first    = h( 'button', { type: 'button', class: 'ac-primary' } );
+		var rest     = h( 'button', { type: 'button', hidden: true } );
+		var stopRead = stopper();
+		var stopSave = stopper();
+		var listRow  = h( 'div', { class: 'ac-fields ac-wide' } );
+		var listAt   = select( [], '', function () { fillPlaces(); } );
+		var codeAt   = select( [], '' );
+		var codeIs   = select( [ [ 'sku', 'SKU' ] ].concat( can.barcode ? [ [ 'barcode', __( 'Barcode (GTIN, EAN, UPC)', 'apiclay' ) ] ] : [] ), 'sku' );
+		var saves    = h( 'div', { class: 'ac-wide' } );
+		var show     = h( 'button', { type: 'button', class: 'ac-primary', text: __( 'Show old and new values (free)', 'apiclay' ) } );
+		var mapping  = h( 'div', { hidden: true } );
+		var left     = h( 'div' );
+		var list     = h( 'ul', { class: 'ac-list' } );
+		var pager    = h( 'div', { class: 'ac-buttons', hidden: true } );
+		var save     = h( 'button', { type: 'button', class: 'ac-primary', hidden: true, text: __( 'Save the ticked products', 'apiclay' ) } );
+		var undo     = twice( __( 'Put the old values back', 'apiclay' ), __( 'Undo the last update?', 'apiclay' ), undoAll );
+		var forget   = twice( __( 'Forget the answers', 'apiclay' ), __( 'Reading them again uses credits. Forget?', 'apiclay' ), function () {
+			kept  = Object.create( null );
+			todo  = null;
+			ready = null;
+			answer.replaceChildren();
+			mapping.hidden = rest.hidden = forget.hidden = true;
+			clearTable();
+			status.say( __( 'The answers are gone. Nothing in your store was changed.', 'apiclay' ), 'ok' );
+		} );
+		var money    = [ 'price', 'sale_price', 'cost' ];
+		var whole    = [ 'title', 'description', 'short_description', 'category', 'tag', 'brand', 'detail' ];
+		var targets  = [
+			[ '', __( 'Choose', 'apiclay' ) ],
+			[ 'price', __( 'Regular price', 'apiclay' ) ], [ 'sale_price', __( 'Sale price', 'apiclay' ) ],
+			[ 'cost', can.cost ? __( 'Buy price (cost of goods)', 'apiclay' ) : __( 'Buy price: first turn on "Cost of Goods Sold" in WooCommerce > Settings > Advanced > Features', 'apiclay' ) ],
+			[ 'stock', __( 'Stock quantity (turns on stock counting)', 'apiclay' ) ],
+			[ 'title', __( 'Title', 'apiclay' ) ], [ 'description', __( 'Description', 'apiclay' ) ], [ 'short_description', __( 'Short description', 'apiclay' ) ],
+			[ 'category', __( 'Category (added)', 'apiclay' ) ], [ 'tag', __( 'Tags (added)', 'apiclay' ) ],
+			can.brand ? [ 'brand', __( 'Brand (replaced)', 'apiclay' ) ] : null,
+			[ 'sku', 'SKU' ], can.barcode ? [ 'barcode', __( 'Barcode (GTIN, EAN, UPC)', 'apiclay' ) ] : null,
+			[ 'weight', __( 'Weight', 'apiclay' ) ], [ 'length', __( 'Length', 'apiclay' ) ], [ 'width', __( 'Width', 'apiclay' ) ], [ 'height', __( 'Height', 'apiclay' ) ],
+			[ 'detail', __( 'Product detail (attribute)', 'apiclay' ) ], [ 'meta', __( 'Custom field', 'apiclay' ) ],
+		].filter( Boolean );
+		// Answers stay here until the page closes, so nothing is paid for twice.
+		var kept     = Object.create( null );
+		var waitFor  = Object.create( null );
+		var failed   = Object.create( null );
+		var todo     = null;
+		var ready    = null;
+		var picks    = [];
+		var places   = [];
+		var rows     = [];
+		var at       = 0;
+		// One number for everything saved from one table, so a second try keeps the first old values.
+		var saveId   = '';
+		// The update whose old values are kept, and the one for which the button was pressed a first time.
+		var keptRun  = '';
+		var sure     = '';
+		undo.hidden = ! can.undo;
+		forget.hidden = true;
+
+		function stopper() {
+			var stopped = false;
+			var button  = h( 'button', { type: 'button', hidden: true, text: __( 'Stop', 'apiclay' ), onclick: function () { stopped = true; button.disabled = true; } } );
+			return {
+				node: button,
+				start: function () { stopped = false; button.hidden = button.disabled = false; },
+				end: function () { button.hidden = true; },
+				on: function () { return stopped; },
+			};
+		}
+
+		// One job at a time in this card.
+		function work( button, line, stop, words, job ) {
+			var others = [ first, rest, show, save, undo, forget ].filter( function ( one ) { return one !== button; } );
+			others.forEach( function ( one ) { one.disabled = true; } );
+			stop.start();
+			return run( button, line, words, job ).finally( function () {
+				stop.end();
+				others.forEach( function ( one ) { one.disabled = false; } );
+			} );
+		}
+
+		function clearTable() {
+			rows = [];
+			left.replaceChildren();
+			list.replaceChildren();
+			pager.hidden = save.hidden = true;
+			note.say( '' );
+			say.say( '' );
+		}
+
+		var parts = {
+			listApi: h( 'div', { class: 'ac-fields ac-wide' }, listApi.node ),
+			eachApi: h( 'div', { class: 'ac-fields ac-wide' }, eachApi.node ),
+			listUrl: field( __( 'Link of the page', 'apiclay' ), listUrl, null, true ),
+			find: field( __( 'How to find the products on it', 'apiclay' ), find, null, true ),
+			listCss: h( 'div', { class: 'ac-fields ac-wide' }, field( __( 'CSS selector of one product on the page', 'apiclay' ), rowCss, __( 'It must fit every product. The selectors below look inside it. At most 1000 products are read.', 'apiclay' ), true ), listCss.node ),
+			linkFrom: field( __( 'Which link?', 'apiclay' ), linkFrom, null, true ),
+			lines: field( __( 'SKU and link', 'apiclay' ), lines, __( 'One product on each line.', 'apiclay' ), true ),
+			pattern: field( __( 'Link', 'apiclay' ), pattern, __( 'Write {sku} where the SKU belongs.', 'apiclay' ), true ),
+			eachCss: h( 'div', { class: 'ac-fields ac-wide' }, h( 'p', { class: 'ac-hint ac-wide', text: __( 'Title, description, price, brand and SKU are found by themselves. For other values, add a CSS selector.', 'apiclay' ) } ), eachCss.node ),
+			options: h( 'div', { class: 'ac-wide' }, options.node ),
+			how: h( 'div', { class: 'ac-wide' }, how.node ),
+		};
+
+		function change() {
+			var is = from.value;
+			parts.listApi.hidden  = is !== 'list_api';
+			parts.eachApi.hidden  = is !== 'each_api';
+			parts.listUrl.hidden  = parts.find.hidden = is !== 'list_page';
+			parts.listCss.hidden  = is !== 'list_page' || find.value !== 'css';
+			parts.linkFrom.hidden = parts.eachCss.hidden = is !== 'each_page';
+			parts.lines.hidden    = is !== 'each_page' || linkFrom.value !== 'lines';
+			parts.pattern.hidden  = is !== 'each_page' || linkFrom.value !== 'pattern';
+			parts.options.hidden  = is !== 'each_api' && parts.pattern.hidden;
+			parts.how.hidden      = is !== 'list_page' && is !== 'each_page';
+			first.textContent     = is.slice( 0, 4 ) === 'list' ? __( 'Get data (uses credits)', 'apiclay' ) : __( 'Try the first product (uses credits)', 'apiclay' );
+			rest.hidden           = true;
+			mapping.hidden        = true;
+			clearTable();
+		}
+
+		// Everything that decides what is read. Throws a message when something is missing.
+		function setup() {
+			var is  = from.value;
+			var out = { from: is, which: which.read() };
+			if ( out.which.which === 'skus' && ! out.which.skus.length ) {
+				throw new Error( __( 'Paste at least one SKU.', 'apiclay' ) );
+			}
+			if ( is === 'list_api' ) {
+				out.call = listApi.read();
+			} else if ( is === 'list_page' ) {
+				out.page = { url: webLink( listUrl.value ), how: how.read() };
+				if ( find.value === 'css' ) {
+					out.page.rows   = rowCss.value.trim();
+					out.page.fields = listCss.read();
+				}
+			} else if ( is === 'each_page' ) {
+				out.page    = { how: how.read(), fields: eachCss.read() };
+				out.link    = linkFrom.value;
+				out.lines   = out.link === 'lines' ? lines.value : '';
+				out.pattern = out.link === 'pattern' ? pattern.value.trim() : '';
+				out.options = out.link === 'pattern' && options.input.checked;
+				if ( out.link === 'pattern' && ( out.pattern.indexOf( '{sku}' ) < 0 || ! /^https?:\/\//i.test( out.pattern ) ) ) {
+					throw new Error( __( 'The link must start with https:// and have {sku} in it.', 'apiclay' ) );
+				}
+			} else {
+				out.call    = eachApi.read( true );
+				out.inputs  = inputsOf( eachApi, out.call );
+				out.options = options.input.checked;
+				if ( ! out.inputs.some( function ( one ) { return one.from !== 'text'; } ) ) {
+					throw new Error( __( 'At least one input must take its value from the product, such as its SKU.', 'apiclay' ) );
+				}
+			}
+			return out;
+		}
+
+		function webLink( text ) {
+			var link = linksIn( text )[ 0 ];
+			if ( ! link ) {
+				throw new Error( __( 'Paste a link that starts with https://.', 'apiclay' ) );
+			}
+			return link;
+		}
+
+		// An answer that is here is used again. Two products with the same link share one paid read.
+		function ask( key, job ) {
+			if ( kept[ key ] ) {
+				return Promise.resolve( kept[ key ].data );
+			}
+			if ( ! waitFor[ key ] ) {
+				waitFor[ key ] = job().then( function ( data ) {
+					kept[ key ]   = { data: data };
+					forget.hidden = false;
+					delete failed[ key ];
+					return data;
+				} ).finally( function () { delete waitFor[ key ]; } );
+			}
+			return waitFor[ key ];
+		}
+
+		function readPage( input ) {
+			return forRoute( 'apiclay/extract', async function () { return ( await post( 'update_page', input ) ).data; } );
+		}
+
+		// Products in the store with these codes: code => list of matches.
+		async function findCodes( codes, by, choice, line ) {
+			var out  = Object.create( null );
+			var more = choice.which === 'skus' ? { which: 'all' } : { which: choice.which, value: choice.value };
+			for ( var i = 0; i < codes.length; i += 200 ) {
+				if ( stopRead.on() ) {
+					throw new Error( __( 'Stopped.', 'apiclay' ) );
+				}
+				/* translators: 1: present number, 2: total. */
+				line.say( sprintf( __( 'Looking for %1$d of %2$d codes in your store...', 'apiclay' ), Math.min( i + 200, codes.length ), codes.length ), 'busy' );
+				( await post( 'update_find', Object.assign( { codes: codes.slice( i, i + 200 ), by: by }, more ) ) ).found.forEach( function ( one ) {
+					var key    = codeKey( one.code );
+					out[ key ] = ( out[ key ] || [] ).concat( [ one ] );
+				} );
+			}
+			return out;
+		}
+
+		// The product of a code, or nothing with the reason in the lists for the person.
+		function matchOf( found, code, allowed, notes ) {
+			var hits = found[ codeKey( code ) ] || [];
+			if ( ! hits.length ) {
+				notes.missing.push( code );
+			} else if ( hits.length > 1 ) {
+				notes.twiceInStore.push( code );
+			} else if ( ! hits[ 0 ].chosen || ( allowed && ! allowed[ codeKey( hits[ 0 ].sku ) ] ) ) {
+				notes.other.push( code );
+			} else {
+				return hits[ 0 ];
+			}
+			return null;
+		}
+
+		function newNotes() {
+			return { missing: [], twiceInStore: [], twiceInAnswer: [], other: [], notInAnswer: [], noCode: [], noDetail: [], conflict: [], empty: [], failed: [], bad: [] };
+		}
+
+		function showNotes( notes ) {
+			var titles = {
+				missing: __( 'Not in your store', 'apiclay' ),
+				twiceInStore: __( 'On more than one product in your store', 'apiclay' ),
+				twiceInAnswer: __( 'More than once in the new data, with different values', 'apiclay' ),
+				other: __( 'In your store, but not among the products you chose', 'apiclay' ),
+				notInAnswer: __( 'Your SKUs that are not in the new data', 'apiclay' ),
+				noCode: __( 'Without a SKU or barcode', 'apiclay' ),
+				noDetail: __( 'Left out, because the product lacks the link, SKU or detail that is needed', 'apiclay' ),
+				conflict: __( 'Sizes or colours of one product with different values', 'apiclay' ),
+				empty: __( 'No value in the new data', 'apiclay' ),
+				failed: __( 'Could not be read', 'apiclay' ),
+				bad: __( 'Lines that could not be read', 'apiclay' ),
+			};
+			left.replaceChildren.apply( left, Object.keys( titles ).filter( function ( key ) { return notes[ key ].length; } ).map( function ( key ) {
+				var total = notes[ key ].total || notes[ key ].length;
+				var shown = notes[ key ].slice( 0, 200 );
+				return fold( titles[ key ] + ' (' + number( total, 0 ) + ')', [
+					h( 'ul', null, shown.map( function ( text ) { return h( 'li', { text: text } ); } ) ),
+					/* translators: %d: number of products. */
+					total > shown.length ? h( 'p', { class: 'ac-hint', text: sprintf( _n( 'And %d more.', 'And %d more.', total - shown.length, 'apiclay' ), total - shown.length ) } ) : null,
+				] );
+			} ) );
+		}
+
+		function skuSet( choice ) {
+			var out = null;
+			if ( choice.which === 'skus' ) {
+				out = Object.create( null );
+				choice.skus.forEach( function ( sku ) { out[ codeKey( sku ) ] = sku; } );
+			}
+			return out;
+		}
+
+		// All chosen products with the details that the links or calls need. Free.
+		async function listProducts( set, needs, notes ) {
+			var out  = [];
+			var seen = {};
+			async function add( input ) {
+				if ( stopRead.on() ) {
+					throw new Error( __( 'Stopped.', 'apiclay' ) );
+				}
+				/* translators: %d: number of products. */
+				status.say( sprintf( _n( 'Looking at your products. %d so far.', 'Looking at your products. %d so far.', out.length, 'apiclay' ), out.length ), 'busy' );
+				var part = await post( 'update_list', Object.assign( { needs: needs, options: Boolean( set.options ) }, input ) );
+				part.items.forEach( function ( item ) {
+					if ( ! seen[ item.id ] ) {
+						seen[ item.id ] = true;
+						out.push( item );
+					}
+				} );
+				return part.next_page;
+			}
+			if ( set.which.which === 'skus' ) {
+				var found = await findCodes( set.which.skus, 'sku', set.which, status );
+				var ids   = set.which.skus.map( function ( sku ) { return matchOf( found, sku, null, notes ); } ).filter( Boolean ).map( function ( hit ) { return hit.id; } );
+				for ( var i = 0; i < ids.length; i += 50 ) {
+					await add( { ids: ids.slice( i, i + 50 ) } );
+				}
+			} else {
+				var next = 1;
+				do {
+					next = await add( { which: set.which.which, value: set.which.value, page: next } );
+				} while ( next );
+			}
+			return out;
+		}
+
+		// What has to be read, one entry for each product.
+		async function makeTodo( set ) {
+			var notes = newNotes();
+			var out   = [];
+			function add( item, title, tool, input ) {
+				out.push( { id: item.id, parent: item.parent, title: title, tool: tool, input: input, key: JSON.stringify( [ tool, input ] ) } );
+			}
+			function addPage( item, title, link ) {
+				add( item, title, 'page', { url: link, how: set.page.how, fields: set.page.fields } );
+			}
+			if ( set.link === 'lines' ) {
+				var links = Object.create( null );
+				set.lines.split( '\n' ).filter( function ( text ) { return text.trim(); } ).forEach( function ( text ) {
+					var cut = /^\s*(.+?)\s*[,;\t]\s*"?(https?:\/\/[^\s"]+)"?\s*$/i.exec( text );
+					if ( ! cut ) {
+						notes.bad.push( text.trim() );
+						return;
+					}
+					var code = cut[ 1 ].replace( /^"(.*)"$/, '$1' );
+					var key  = codeKey( code );
+					links[ key ] = links[ key ] || { code: code, link: cut[ 2 ] };
+					links[ key ].twice = links[ key ].twice || links[ key ].link !== cut[ 2 ];
+				} );
+				var keys    = Object.keys( links );
+				var found   = await findCodes( keys.map( function ( key ) { return links[ key ].code; } ), 'sku', set.which, status );
+				var allowed = skuSet( set.which );
+				keys.forEach( function ( key ) {
+					if ( links[ key ].twice ) {
+						notes.twiceInAnswer.push( links[ key ].code );
+						return;
+					}
+					var hit = matchOf( found, links[ key ].code, allowed, notes );
+					if ( hit ) {
+						addPage( hit, links[ key ].code, links[ key ].link );
+					}
+				} );
+			} else if ( set.from === 'each_page' ) {
+				var need = set.link === 'pattern' ? 'sku' : 'link';
+				( await listProducts( set, [ need ], notes ) ).forEach( function ( item ) {
+					if ( ! item.has[ need ] ) {
+						notes[ need === 'sku' ? 'noCode' : 'noDetail' ].push( item.title );
+						return;
+					}
+					addPage( item, item.title, need === 'link' ? item.has.link : set.pattern.split( '{sku}' ).join( encodeURIComponent( item.has.sku.trim() ) ) );
+				} );
+			} else {
+				var needs = set.inputs.map( function ( one ) { return one.from; } ).filter( function ( one ) { return one !== 'text'; } );
+				( await listProducts( set, needs, notes ) ).forEach( function ( item ) {
+					if ( needs.some( function ( one ) { return ! item.has[ one ]; } ) ) {
+						notes.noDetail.push( item.title );
+						return;
+					}
+					var route  = set.call.route;
+					var params = {};
+					set.inputs.forEach( function ( one ) {
+						var value = one.from === 'text' ? one.value : item.has[ one.from ];
+						if ( value === '' ) {
+							return;
+						}
+						if ( route.indexOf( '{' + one.name + '}' ) >= 0 ) {
+							route = route.replace( '{' + one.name + '}', function () { return encodeURIComponent( value ); } );
+						} else {
+							params[ one.name ] = value;
+						}
+					} );
+					add( item, item.title, 'call', { route: route, method: set.call.method, params: params } );
+				} );
+			}
+			return { set: set, key: JSON.stringify( set ), notes: notes, items: out };
+		}
+
+		function readOne( one ) {
+			return ask( one.key, function () { return one.tool === 'page' ? readPage( one.input ) : callApi( one.input ); } );
+		}
+
+		// Reads that are still to pay for. Products with the same link count once.
+		function unread() {
+			var seen = {};
+			return todo.items.filter( function ( one ) {
+				var is_new = ! kept[ one.key ] && ! seen[ one.key ];
+				seen[ one.key ] = true;
+				return is_new;
+			} );
+		}
+
+		// The lowest price of these reads. It can be more with a proxy or a browser.
+		async function costOf( count ) {
+			try {
+				var each = todo.set.from === 'each_page'
+					? ( await prices() ).min_cost_per_request
+					: ( await describeApi( todo.set.call.route.split( '/' )[ 0 ] ) ).pricing.credits_per_call;
+				return Number( each ) > 0 ? number( each * count ) : '';
+			} catch ( _err ) {
+				return '';
+			}
+		}
+
+		async function showRest() {
+			var count = unread().length;
+			var cost  = count ? await costOf( count ) : '';
+			rest.hidden      = ! count;
+			rest.textContent = cost
+				/* translators: 1: number of answers, 2: number of credits. */
+				? sprintf( _n( 'Get %1$d more answer (from %2$s credits)', 'Get %1$d more answers (from %2$s credits)', count, 'apiclay' ), count, cost )
+				/* translators: %d: number of answers. */
+				: sprintf( _n( 'Get %d more answer (uses credits)', 'Get %d more answers (uses credits)', count, 'apiclay' ), count );
+		}
+
+		// What was read so far becomes the data for the lines below.
+		function useAnswers( data ) {
+			ready = { list: todo === null, data: data };
+			answer.replaceChildren( fold( __( 'The answer', 'apiclay' ), h( 'pre', { tabindex: '0', text: ( JSON.stringify( data, null, 2 ) || '' ).slice( 0, 20000 ) } ) ) );
+			listRow.hidden = ! ready.list;
+			if ( ready.list ) {
+				var lists = listsIn( data );
+				if ( ! lists.length ) {
+					mapping.hidden = true;
+					throw new Error( __( 'No list of products was found in this answer.', 'apiclay' ) );
+				}
+				setOptions( listAt, lists, lists.some( function ( one ) { return one[ 0 ] === listAt.value; } ) ? listAt.value : lists[ 0 ][ 0 ] );
+			}
+			fillPlaces();
+			mapping.hidden = false;
+		}
+
+		function itemsNow() {
+			if ( ready.list ) {
+				return valueOf( ready.data, JSON.parse( listAt.value ) ).filter( function ( one ) { return one !== null && typeof one === 'object'; } );
+			}
+			return todo.items.filter( function ( one ) { return kept[ one.key ]; } ).map( function ( one ) { return kept[ one.key ].data; } );
+		}
+
+		function keepChoice( node, choices, guess ) {
+			var has = function ( value ) { return choices.some( function ( one ) { return one[ 0 ] === value; } ); };
+			var hit = guess && choices.filter( function ( one ) { return guess.test( String( JSON.parse( one[ 0 ] ).pop() ) ); } )[ 0 ];
+			setOptions( node, [ [ '', __( 'Choose', 'apiclay' ) ] ].concat( choices ), node.value && has( node.value ) ? node.value : hit ? hit[ 0 ] : '' );
+		}
+
+		function fillPlaces() {
+			places = fieldsIn( itemsNow() );
+			if ( ready.list ) {
+				keepChoice( codeAt, places, /^(sku|item[ _-]?(no|number|code)|article[ _-]?(no|number)?|product[ _-]?code|code)$/i );
+			}
+			picks.forEach( function ( one ) { keepChoice( one.path, places ); } );
+		}
+
+		function addSave() {
+			var one    = { path: select( [ [ '', __( 'Choose', 'apiclay' ) ] ], '' ), target: select( targets, '', change ), key: h( 'input', { type: 'text', maxlength: '100', placeholder: __( 'Material', 'apiclay' ) } ), rule: ruleFields( true, __( 'Your price, from the price in the answer. Leave empty for the same price.', 'apiclay' ) ) };
+			var keyRow = field( __( 'Its name', 'apiclay' ), one.key );
+			if ( ! can.cost ) {
+				Array.prototype.forEach.call( one.target.children, function ( option ) { option.disabled = option.value === 'cost'; } );
+			}
+			function change() {
+				keyRow.hidden        = one.target.value !== 'detail' && one.target.value !== 'meta';
+				one.rule.node.hidden = money.indexOf( one.target.value ) < 0;
+			}
+			one.node = h( 'div', { class: 'ac-fields ac-save' }, field( __( 'From the answer', 'apiclay' ), one.path ), field( __( 'Save to', 'apiclay' ), one.target ), keyRow, one.rule.node,
+				h( 'button', { type: 'button', class: 'ac-small', text: __( 'Remove', 'apiclay' ), onclick: function () {
+					if ( picks.length > 1 ) {
+						picks.splice( picks.indexOf( one ), 1 );
+						one.node.remove();
+					}
+				} } ) );
+			picks.push( one );
+			saves.append( one.node );
+			keepChoice( one.path, places );
+			change();
+		}
+
+		function targetName( line ) {
+			return line.key || targets.filter( function ( one ) { return one[ 0 ] === line.target; } )[ 0 ][ 1 ].replace( / \(.*\)$/, '' );
+		}
+
+		function readLines() {
+			var seen = {};
+			var out  = [];
+			picks.forEach( function ( one ) {
+				if ( ! one.path.value && ! one.target.value ) {
+					return;
+				}
+				var line = { keys: one.path.value ? JSON.parse( one.path.value ) : null, target: one.target.value, key: /^(detail|meta)$/.test( one.target.value ) ? one.key.value.trim() : '', rule: money.indexOf( one.target.value ) < 0 ? {} : one.rule.read() };
+				if ( ! line.keys || ! line.target ) {
+					throw new Error( __( 'Each line needs a value from the answer and a place to save it to.', 'apiclay' ) );
+				}
+				if ( /^(detail|meta)$/.test( line.target ) && ! line.key ) {
+					one.key.focus();
+					throw new Error( __( 'Give the product detail or custom field a name.', 'apiclay' ) );
+				}
+				var id = line.target + ':' + line.key.toLowerCase();
+				if ( seen[ id ] ) {
+					/* translators: %s: place to save to. */
+					throw new Error( sprintf( __( '"%s" is used in two lines. Use it once.', 'apiclay' ), targetName( line ) ) );
+				}
+				seen[ id ] = true;
+				out.push( line );
+			} );
+			if ( ! out.length ) {
+				throw new Error( __( 'Choose at least one value and where to save it.', 'apiclay' ) );
+			}
+			return out;
+		}
+
+		// The new data of each product: from one list by its codes, or from the answer for each product.
+		async function matched( chosen, notes ) {
+			if ( ! ready.list ) {
+				Object.keys( todo.notes ).forEach( function ( key ) { notes[ key ] = todo.notes[ key ].slice(); } );
+				todo.items.forEach( function ( one ) {
+					if ( failed[ one.key ] && ! kept[ one.key ] ) {
+						notes.failed.push( one.title + ': ' + failed[ one.key ] );
+					}
+				} );
+				return todo.items.filter( function ( one ) { return kept[ one.key ]; } ).map( function ( one ) {
+					return { id: one.id, parent: one.parent, title: one.title, data: kept[ one.key ].data };
+				} );
+			}
+			if ( ! codeAt.value ) {
+				codeAt.focus();
+				throw new Error( __( 'Choose the field of the answer that is the SKU or barcode.', 'apiclay' ) );
+			}
+			var choice  = which.read();
+			var allowed = skuSet( choice );
+			if ( allowed && ! choice.skus.length ) {
+				throw new Error( __( 'Paste at least one SKU.', 'apiclay' ) );
+			}
+			var codeKeys = JSON.parse( codeAt.value );
+			var around   = currencyAt( ready.data, JSON.parse( listAt.value ).concat( [ 0 ] ) );
+			var groups   = Object.create( null );
+			itemsNow().forEach( function ( item, i ) {
+				var code = valueOf( item, codeKeys );
+				var key  = codeKey( code );
+				if ( ! key ) {
+					/* translators: 1: number of the item, 2: start of the item. */
+					notes.noCode.push( sprintf( __( 'Item %1$d of the answer: %2$s', 'apiclay' ), i + 1, short( item, 80 ) ) );
+					return;
+				}
+				var same = JSON.stringify( chosen.map( function ( line ) { var value = valueOf( item, line.keys ); return value === undefined ? null : value; } ) );
+				groups[ key ] = groups[ key ] || { code: String( code ).trim(), data: item, same: same };
+				groups[ key ].twice = groups[ key ].twice || groups[ key ].same !== same;
+			} );
+			var keys = Object.keys( groups );
+			if ( allowed && codeIs.value === 'sku' ) {
+				Object.keys( allowed ).forEach( function ( key ) {
+					if ( ! groups[ key ] ) {
+						notes.notInAnswer.push( allowed[ key ] );
+					}
+				} );
+				keys = keys.filter( function ( key ) { return allowed[ key ]; } );
+			}
+			var found = await findCodes( keys.map( function ( key ) { return groups[ key ].code; } ), codeIs.value, choice, note );
+			var out   = [];
+			keys.forEach( function ( key ) {
+				if ( groups[ key ].twice ) {
+					notes.twiceInAnswer.push( groups[ key ].code );
+					return;
+				}
+				var hit = matchOf( found, groups[ key ].code, allowed, notes );
+				if ( hit ) {
+					out.push( { id: hit.id, parent: hit.parent, title: groups[ key ].code, data: groups[ key ].data, currency: around } );
+				}
+			} );
+			if ( ! allowed && codeIs.value === 'sku' ) {
+				var none = await post( 'update_no_sku', { which: choice.which, value: choice.value } );
+				none.titles.forEach( function ( title ) { notes.noCode.push( title ); } );
+				notes.noCode.total = notes.noCode.length + none.total - none.titles.length;
+			}
+			return out;
+		}
+
+		// Values for each product. A title or category from a size or colour goes to the whole product if all of them agree.
+		function grouped( entries, chosen, notes ) {
+			var out    = {};
+			var shared = {};
+			function put( id, line, value ) {
+				out[ id ] = out[ id ] || { id: id, values: [] };
+				out[ id ].values.push( [ line, value.raw, value.currency ] );
+			}
+			entries.forEach( function ( entry ) {
+				chosen.forEach( function ( line, i ) {
+					var raw = valueOf( entry.data, line.keys );
+					if ( isBlank( raw ) ) {
+						notes.empty.push( entry.title + ': ' + targetName( line ) );
+						return;
+					}
+					var value = { raw: raw, title: entry.title, own: ! entry.parent, currency: money.indexOf( line.target ) < 0 ? '' : currencyAt( entry.data, line.keys ) || entry.currency || '' };
+					if ( whole.indexOf( line.target ) < 0 ) {
+						put( entry.id, i, value );
+						return;
+					}
+					var id = ( entry.parent || entry.id ) + ':' + i;
+					shared[ id ] = shared[ id ] || { product: entry.parent || entry.id, line: i, values: [] };
+					shared[ id ].values.push( value );
+				} );
+			} );
+			Object.keys( shared ).forEach( function ( id ) {
+				var one = shared[ id ];
+				// The product's own row counts more than the rows of its sizes and colours.
+				var own    = one.values.filter( function ( value ) { return value.own; } );
+				var values = own.length ? own : one.values;
+				var text   = function ( value ) { return typeof value.raw === 'string' ? value.raw.trim() : JSON.stringify( value.raw ); };
+				if ( values.every( function ( value ) { return text( value ) === text( values[ 0 ] ); } ) ) {
+					put( one.product, one.line, values[ 0 ] );
+				} else {
+					notes.conflict.push( targetName( chosen[ one.line ] ) + ': ' + values.map( function ( value ) { return value.title; } ).join( ', ' ) );
+				}
+			} );
+			return Object.keys( out ).map( function ( id ) { return out[ id ]; } );
+		}
+
+		function draw() {
+			var most = 100;
+			var seen = rows.slice( at, at + most );
+			list.replaceChildren.apply( list, seen.map( function ( row ) {
+				var box = h( 'input', { type: 'checkbox', 'aria-label': row.title, onchange: function () { row.tick = box.checked; } } );
+				box.checked  = row.tick;
+				box.disabled = ! row.send.length;
+				return h( 'li', { class: 'ac-row' }, box, h( 'div', { class: 'ac-item' }, h( 'strong', { text: row.title } ),
+					row.changes.map( function ( one ) {
+						var name = targetName( row.lines[ one.line ] ) + ': ';
+						if ( one.note ) {
+							return h( 'span', { class: 'ac-warn', text: name + one.note } );
+						}
+						if ( one.same ) {
+							return h( 'span', { class: 'ac-muted', text: name + short( one.old, 120 ) + ' (' + __( 'no change', 'apiclay' ) + ')' } );
+						}
+						return h( 'span', { class: 'ac-muted', text: name + ( short( one.old, 120 ) || __( 'empty', 'apiclay' ) ) + ' → ' + short( one.new, 160 ) } );
+					} ),
+					row.far && ! row.done ? h( 'span', { class: 'ac-warn', text: __( 'Less than half or more than double, so it is not ticked. Tick it if it is right.', 'apiclay' ) } ) : null,
+					row.note ? h( 'span', { class: row.done ? 'ac-made' : 'ac-warn', text: row.note } ) : null
+				) );
+			} ) );
+			save.hidden  = ! rows.some( function ( row ) { return row.send.length; } );
+			pager.hidden = rows.length < 2;
+			pager.replaceChildren.apply( pager, [
+				h( 'button', { type: 'button', class: 'ac-small', text: __( 'Untick all', 'apiclay' ), onclick: function () { tickAll( false ); } } ),
+				h( 'button', { type: 'button', class: 'ac-small', text: __( 'Tick all without a warning', 'apiclay' ), onclick: function () { tickAll( true ); } } ),
+				at > 0 ? h( 'button', { type: 'button', class: 'ac-small', text: __( 'Previous products', 'apiclay' ), onclick: function () { at -= most; draw(); } } ) : null,
+				at + most < rows.length ? h( 'button', { type: 'button', class: 'ac-small', text: __( 'Next products', 'apiclay' ), onclick: function () { at += most; draw(); } } ) : null,
+				/* translators: 1: first product shown, 2: last product shown, 3: all products. */
+				rows.length > most ? h( 'span', { class: 'ac-muted', text: sprintf( __( '%1$d to %2$d of %3$d', 'apiclay' ), at + 1, Math.min( at + most, rows.length ), rows.length ) } ) : null,
+			].filter( Boolean ) );
+		}
+
+		function tickAll( on ) {
+			rows.forEach( function ( row ) { row.tick = on && row.send.length > 0 && ! row.far && ! row.done; } );
+			draw();
+		}
+
+		first.addEventListener( 'click', function () {
+			work( first, status, stopRead, __( 'Starting...', 'apiclay' ), async function () {
+				var set   = setup();
+				var key   = JSON.stringify( set );
+				var again = false;
+				clearTable();
+				mapping.hidden = rest.hidden = true;
+				if ( set.from.slice( 0, 4 ) === 'list' ) {
+					todo      = null;
+					var input = set.call || set.page;
+					var id    = JSON.stringify( [ set.from, input ] );
+					again     = Boolean( kept[ id ] );
+					status.say( __( 'Getting the data. A page can take up to two minutes.', 'apiclay' ), 'busy' );
+					useAnswers( await ask( id, function () {
+						if ( set.call ) {
+							return callApi( set.call );
+						}
+						return input.rows !== undefined ? readPage( input ) : forRoute( 'apiclay/extract', async function () {
+							return parsed( ( await post( 'read_page', { url: input.url, format: 'page_json', how: input.how } ) ).data );
+						} );
+					} ) );
+				} else {
+					if ( ! todo || todo.key !== key ) {
+						todo   = null;
+						failed = Object.create( null );
+						todo   = await makeTodo( set );
+					}
+					showNotes( todo.notes );
+					if ( ! todo.items.length ) {
+						throw new Error( __( 'There is nothing to read for these products.', 'apiclay' ) );
+					}
+					// A dead link of the first product must not stop the others.
+					var one = todo.items.filter( function ( item ) { return kept[ item.key ]; } )[ 0 ] || todo.items.filter( function ( item ) { return ! failed[ item.key ]; } )[ 0 ];
+					if ( ! one ) {
+						failed = Object.create( null );
+						one    = todo.items[ 0 ];
+					}
+					again = Boolean( kept[ one.key ] );
+					/* translators: %s: product. */
+					status.say( sprintf( __( 'Reading the data of %s. A page can take up to two minutes.', 'apiclay' ), one.title ), 'busy' );
+					try {
+						useAnswers( await readOne( one ) );
+					} catch ( err ) {
+						if ( err.code === 'apiclay_route_not_allowed' ) {
+							throw err;
+						}
+						failed[ one.key ] = err.message;
+						if ( todo.items.length > 1 ) {
+							err.message = one.title + ': ' + err.message + ' ' + __( 'Press again to try the next product.', 'apiclay' );
+						}
+						throw err;
+					}
+					await showRest();
+				}
+				loadStats();
+				return ( again ? __( 'This was read before, so it was not charged again.', 'apiclay' ) + ' ' : '' ) + __( 'Now choose what to save below.', 'apiclay' );
+			} );
+		} );
+
+		rest.addEventListener( 'click', function () {
+			work( rest, status, stopRead, __( 'Starting...', 'apiclay' ), async function () {
+				if ( ! todo || JSON.stringify( setup() ) !== todo.key ) {
+					rest.hidden = true;
+					throw new Error( __( 'Your choices above are different now. Try the first product again.', 'apiclay' ) );
+				}
+				var waiting = unread();
+				var total   = waiting.length;
+				var good    = 0;
+				var bad     = 0;
+				var inRow   = 0;
+				var fatal   = null;
+				clearTable();
+				async function worker() {
+					while ( waiting.length && ! stopRead.on() && ! fatal && inRow < 5 ) {
+						var one = waiting.shift();
+						/* translators: 1: answers so far, 2: total. */
+						status.say( sprintf( __( '%1$d of %2$d read. A page can take up to two minutes.', 'apiclay' ), good + bad, total ), 'busy' );
+						try {
+							await readOne( one );
+							good++;
+							inRow = 0;
+						} catch ( err ) {
+							failed[ one.key ] = err.message;
+							bad++;
+							inRow++;
+							if ( err.code === 'apiclay_route_not_allowed' ) {
+								fatal = err;
+							}
+						}
+					}
+				}
+				await Promise.all( [ worker(), worker(), worker() ] );
+				fillPlaces();
+				await showRest();
+				loadStats();
+				if ( fatal ) {
+					throw fatal;
+				}
+				/* translators: 1: answers, 2: total. */
+				var words = [ sprintf( __( '%1$d of %2$d read.', 'apiclay' ), good, total ) ];
+				if ( inRow >= 5 ) {
+					/* translators: %s: error message. */
+					words.push( sprintf( __( 'Stopped, because 5 in a row failed: %s', 'apiclay' ), failed[ Object.keys( failed ).pop() ] ) );
+				} else if ( stopRead.on() ) {
+					words.push( __( 'Stopped.', 'apiclay' ) );
+				}
+				if ( bad ) {
+					words.push( __( 'Failed ones cost nothing. Press the button again to try them.', 'apiclay' ) );
+				}
+				return words.join( ' ' );
+			} );
+		} );
+
+		show.addEventListener( 'click', function () {
+			work( show, note, stopRead, __( 'Comparing with your store...', 'apiclay' ), async function () {
+				clearTable();
+				if ( ready.list !== true && JSON.stringify( setup() ) !== todo.key ) {
+					throw new Error( __( 'Your choices above are different now. Try the first product again.', 'apiclay' ) );
+				}
+				var chosen = readLines();
+				var notes  = newNotes();
+				var items  = grouped( await matched( chosen, notes ), chosen, notes );
+				var parts  = batches( items, 50 );
+				var same   = 0;
+				var fresh  = [];
+				showNotes( notes );
+				for ( var i = 0; i < parts.length && ! stopRead.on(); i++ ) {
+					/* translators: 1: present number, 2: total. */
+					note.say( sprintf( __( 'Comparing %1$d of %2$d products...', 'apiclay' ), Math.min( ( i + 1 ) * 50, items.length ), items.length ), 'busy' );
+					var got = await post( 'update_check', { lines: chosen.map( function ( line ) { return { target: line.target, key: line.key, rule: line.rule }; } ), items: parts[ i ] } );
+					got.items.forEach( function ( item ) {
+						var send = item.changes.filter( function ( one ) { return ! one.note && ! one.same; } );
+						if ( ! send.length && ! item.note && ! item.changes.some( function ( one ) { return one.note; } ) ) {
+							same++;
+							return;
+						}
+						var far = send.some( function ( one ) { return one.far; } );
+						fresh.push( { id: item.id, title: item.title, lines: chosen, changes: item.changes, send: send, far: far, tick: send.length > 0 && ! far, note: item.note, done: false } );
+					} );
+				}
+				rows   = fresh;
+				at     = 0;
+				saveId = 'u' + Date.now().toString( 36 ) + Math.random().toString( 36 ).slice( 2, 6 );
+				draw();
+				var words = [];
+				if ( stopRead.on() ) {
+					words.push( __( 'Stopped. Only the products so far are shown.', 'apiclay' ) );
+				}
+				/* translators: %d: number of products. */
+				words.push( sprintf( _n( '%d product in the table. Nothing is saved yet.', '%d products in the table. Nothing is saved yet.', rows.length, 'apiclay' ), rows.length ) );
+				if ( same ) {
+					/* translators: %d: number of products. */
+					words.push( sprintf( _n( '%d has these values already.', '%d have these values already.', same, 'apiclay' ), same ) );
+				}
+				return words.join( ' ' );
+			} );
+		} );
+
+		save.addEventListener( 'click', function () {
+			work( save, say, stopSave, __( 'Saving...', 'apiclay' ), async function () {
+				var chosen = rows.filter( function ( row ) { return row.tick; } );
+				var good   = 0;
+				var byId   = {};
+				if ( ! chosen.length ) {
+					throw new Error( __( 'Tick at least one product.', 'apiclay' ) );
+				}
+				// Only one update can be put back, so this is said before the one before is forgotten.
+				if ( ! undo.hidden && keptRun !== saveId && sure !== saveId ) {
+					sure = saveId;
+					throw new Error( __( 'The old values of your last update are still kept. After saving they cannot be put back any more. Press the button again to go on.', 'apiclay' ) );
+				}
+				keptRun = saveId;
+				chosen.forEach( function ( row ) { byId[ row.id ] = row; } );
+				var parts = batches( chosen.map( function ( row ) {
+					return { id: row.id, values: row.send.map( function ( one ) { return { target: row.lines[ one.line ].target, key: row.lines[ one.line ].key, value: one.exact }; } ) };
+				} ), 25 );
+				try {
+					for ( var i = 0; i < parts.length && ! stopSave.on(); i++ ) {
+						undo.hidden = false;
+						( await post( 'update_save', { run: saveId, items: parts[ i ] } ) ).items.forEach( function ( item ) {
+							var row  = byId[ item.id ];
+							row.done = item.saved > 0 && ! item.problems.length;
+							row.tick = ! item.saved;
+							row.note = ( item.saved ? __( 'Saved.', 'apiclay' ) + ' ' : '' ) + item.problems.join( ' ' );
+							good    += item.saved ? 1 : 0;
+						} );
+						/* translators: 1: saved, 2: chosen. */
+						say.say( sprintf( __( '%1$d of %2$d saved...', 'apiclay' ), good, chosen.length ), 'busy' );
+					}
+				} finally {
+					draw();
+				}
+				/* translators: 1: saved, 2: chosen. */
+				return sprintf( __( '%1$d of %2$d products saved.', 'apiclay' ), good, chosen.length ) + ( stopSave.on() ? ' ' + __( 'Stopped.', 'apiclay' ) : '' );
+			} );
+		} );
+
+		function undoAll( button ) {
+			work( button, say, stopSave, __( 'Putting the old values back...', 'apiclay' ), async function () {
+				var back    = 0;
+				var skipped = [];
+				var before  = Infinity;
+				var part;
+				do {
+					part    = await post( 'update_undo' );
+					back   += part.back;
+					skipped = skipped.concat( part.skipped.filter( function ( text ) { return skipped.indexOf( text ) < 0; } ) );
+					if ( part.left >= before ) {
+						break;
+					}
+					before = part.left;
+					/* translators: 1: products with the old values, 2: products to do. */
+					say.say( sprintf( __( '%1$d products have their old values again, %2$d to do...', 'apiclay' ), back, part.left ), 'busy' );
+				} while ( part.left && ! stopSave.on() );
+				undo.hidden = ! part.left;
+				clearTable();
+				if ( skipped.length ) {
+					left.replaceChildren( fold( __( 'Left as they are', 'apiclay' ) + ' (' + number( skipped.length, 0 ) + ')', h( 'ul', null, skipped.slice( 0, 200 ).map( function ( text ) { return h( 'li', { text: text } ); } ) ), true ) );
+				}
+				/* translators: %d: number of products. */
+				return sprintf( _n( '%d product has its old values again.', '%d products have their old values again.', back, 'apiclay' ), back ) + ( part.left ? ' ' + __( 'Stopped. Press the button again for the others.', 'apiclay' ) : '' );
+			} );
+		}
+
+		listRow.append( field( __( 'Which list has the products?', 'apiclay' ), listAt, null, true ), field( __( 'Field with the SKU or barcode', 'apiclay' ), codeAt ), field( __( 'It is the', 'apiclay' ), codeIs, __( 'It is compared with your products and with each size and colour. Capital letters do not matter.', 'apiclay' ) ) );
+		mapping.append( listRow, h( 'h3', { text: __( 'What to save', 'apiclay' ) } ),
+			h( 'p', { class: 'ac-hint', text: __( 'Only the places you choose here are changed. An empty value never replaces anything.', 'apiclay' ) } ),
+			saves, h( 'button', { type: 'button', class: 'ac-small', text: __( 'Add another value', 'apiclay' ), onclick: addSave } ), h( 'div', { class: 'ac-buttons' }, show ) );
+		addSave();
+		change();
+		return card( __( 'Update existing products', 'apiclay' ), __( 'Bring new prices, stock, texts or other details to products you already have, from an API or from web pages. You see the old and new values before anything is saved, and you can put the old values back.', 'apiclay' ),
+			h( 'div', { class: 'ac-fields' }, which.nodes, field( __( 'Where is the new data?', 'apiclay' ), from, null, true ), Object.keys( parts ).map( function ( key ) { return parts[ key ]; } ) ),
+			h( 'div', { class: 'ac-buttons' }, first, rest, stopRead.node, forget ), status.node, answer, mapping, note.node, left, list, pager,
+			h( 'div', { class: 'ac-buttons' }, save, stopSave.node, undo ), say.node
+		);
+	}
+
 	function storeTab( panel ) {
-		panel.append( productsFromLinks(), changePrices(), fillProducts() );
+		panel.append( productsFromLinks(), changePrices(), updateProducts(), fillProducts() );
 	}
 
 	/* Monitors */
