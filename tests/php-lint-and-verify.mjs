@@ -304,17 +304,13 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 		'/v1/pricing/catalog',
 		'/v1/import',
 		'/v1/apis',
-		'/v1/catalog/search',
-		'/v1/catalog/',
 		'/v1/monitors',
 		'/v1/websets',
-		'/v1/automations',
-		'/v1/api/apiclay/runs/',
 	]) {
 		assert.ok(clientSrc.includes(apiPath), `class-apiclay-client.php missing ApiClay /v1/ REST API endpoint ${apiPath}`);
 	}
 
-	// Verify red-team security & live API coverage invariants in ApiClay_Client.
+	// Verify the security rules of ApiClay_Client.
 	assert.match(clientSrc, /MAX_RESPONSE_BYTES\s*=\s*5242880/);
 	assert.equal((clientSrc.match(/'limit_response_size'\s*=>\s*self::MAX_RESPONSE_BYTES/g) || []).length >= 3, true, 'request(), bridge_request(), and test_connection() must all enforce limit_response_size');
 	assert.match(clientSrc, /'redirection'\s*=>\s*0/);
@@ -324,8 +320,6 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 	assert.match(clientSrc, /'HEAD'\s*!==\s*\$method/);
 	assert.match(clientSrc, /stripos\s*\(\s*\$content_type,\s*'ndjson'\s*\)/);
 	assert.match(clientSrc, /apiclay_async_not_supported/);
-	assert.match(clientSrc, /\$body\['extract'\]\s*=\s*\$extract_spec/);
-	assert.match(clientSrc, /\$send_body\s*=\s*null;/);
 	assert.match(clientSrc, /array_slice\s*\(\s*\$res\['data'\]\['deliveries'\]/);
 	assert.match(clientSrc, /function sanitize_bridge_id\s*\(/);
 	assert.match(clientSrc, /%\(\?!\[0-9A-Fa-f\]\{2\}\)/);
@@ -336,10 +330,6 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 	assert.match(clientSrc, /X-ApiClay-Extract/);
 	assert.match(clientSrc, /X-ApiClay-Async/);
 	for (const methodName of [
-		'extract_urls_batch',
-		'get_async_run',
-		'cancel_async_run',
-		'approve_async_run',
 		'list_monitors',
 		'get_monitor',
 		'create_monitor',
@@ -348,18 +338,12 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 		'delete_monitor',
 		'run_monitor',
 		'list_monitor_deliveries',
-		'list_websets',
 		'get_webset',
 		'create_webset',
 		'get_webset_rows',
-		'export_webset',
 		'pause_webset',
 		'resume_webset',
 		'cancel_webset',
-		'delete_webset',
-		'list_automations',
-		'create_automation',
-		'list_automation_runs',
 	]) {
 		assert.ok(clientSrc.includes(`function ${methodName}(`), `class-apiclay-client.php missing REST companion method ${methodName}`);
 	}

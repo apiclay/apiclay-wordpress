@@ -81,6 +81,9 @@ apiclay_test(
 		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_vendor( 'bad vendor' ) ), 'space vendor rejected' );
 
 		apiclay_assert_same( 'v2/forecast', ApiClay_Client::sanitize_path( '/v2/forecast/' ), 'trimmed path' );
+		apiclay_assert_same( 'users/{id}/orders', ApiClay_Client::sanitize_path( 'users/{id}/orders' ), 'a named part of the address stays as written' );
+		apiclay_assert_same( 'users/%7Bid%7D/orders', ApiClay_Client::encode_path( 'users/{id}/orders' ), 'braces are encoded for the request' );
+		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_path( 'users/{id' ) ), 'a single brace is rejected' );
 		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_path( '../secret' ) ), 'dotdot path rejected' );
 		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_path( 'a/%2e%2e/b' ) ), 'encoded traversal rejected' );
 		apiclay_assert( is_wp_error( ApiClay_Client::sanitize_path( 'forecast?inject=1' ) ), 'query injection rejected' );
@@ -714,8 +717,6 @@ apiclay_test(
 
 		$client = new ApiClay_Client();
 		$mcp    = new ApiClay_MCP( $client );
-
-		apiclay_assert_same( 18, count( ApiClay_MCP::supported_tools() ), '18 supported MCP tools declared' );
 
 		// Existing 8 tools.
 		apiclay_assert( ! is_wp_error( $mcp->search_apis( array( 'query' => 'recipe', 'limit' => 5 ) ) ), 'apiclay_search_apis ok' );
@@ -1372,7 +1373,7 @@ apiclay_test(
 	}
 );
 
-// 15. Red-team security hardening, redirect/size/cache isolation, MCP error shapes, and live /v1/ REST companion coverage.
+// 15. Redirect/size/cache isolation, MCP error shapes, and monitor and Webset requests.
 apiclay_test(
 	'Enforces proxy password isolation, redirect=0, response cap, API-key cache isolation, MCP error safety, and live REST companions',
 	function () {
@@ -1538,14 +1539,6 @@ apiclay_test(
 		$seen_rest = array();
 		ApiClay_WP_Test_State::$http_handler = function ( $url, $args ) use ( &$seen_rest ) {
 			$seen_rest[] = array( 'method' => $args['method'], 'url' => $url, 'headers' => $args['headers'], 'body' => isset( $args['body'] ) ? $args['body'] : null, 'limit_response_size' => isset( $args['limit_response_size'] ) ? $args['limit_response_size'] : null );
-			if ( 'POST' === $args['method'] && false !== strpos( $url, '/v1/api/apiclay/extract' ) ) {
-				return array(
-					'response' => array( 'code' => 200 ),
-					'body'     => json_encode( array( 'url' => 'https://example.com/a', 'status' => 200, 'result' => array( 'price' => 10 ) ) ) . "\n"
-						. json_encode( array( 'url' => 'https://example.com/b', 'status' => 200, 'result' => array( 'price' => 20 ) ) ) . "\n",
-					'headers'  => array( 'content-type' => 'application/x-ndjson' ),
-				);
-			}
 			if ( 'GET' === $args['method'] && false !== strpos( $url, '/v1/monitors/mon_1/deliveries' ) ) {
 				return array(
 					'response' => array( 'code' => 200 ),
@@ -1584,33 +1577,12 @@ apiclay_test(
 			);
 		};
 
-		$batch_res = $client->extract_urls_batch(
-			array( 'https://example.com/a', 'https://example.com/b' ),
-			array( 'extract' => array( 'fields' => array( 'price' => '.price' ) ) )
-		);
-		apiclay_assert( ! is_wp_error( $batch_res ), 'extract_urls_batch succeeds' );
-		apiclay_assert( is_array( $batch_res['data'] ) && 2 === count( $batch_res['data'] ), 'NDJSON multi-URL batch parsed into 2 decoded records' );
-		apiclay_assert_same( 20, $batch_res['data'][1]['result']['price'], 'NDJSON second record decoded accurately' );
-
-		apiclay_assert( ! is_wp_error( $client->get_async_run( 'run_123' ) ), 'get_async_run succeeds' );
-		apiclay_assert( ! is_wp_error( $client->cancel_async_run( 'run_123', true ) ), 'cancel_async_run succeeds' );
-		apiclay_assert( ! is_wp_error( $client->approve_async_run( 'run_123' ) ), 'approve_async_run with default empty body succeeds' );
-		apiclay_assert( ! is_wp_error( $client->approve_async_run( 'run_123', array( 'confirm' => true ) ) ), 'approve_async_run with object body succeeds' );
 		apiclay_assert( ! is_wp_error( $client->set_monitor_active( 'mon_1', false ) ), 'set_monitor_active read-modify-write succeeds' );
 		apiclay_assert( ! is_wp_error( $client->run_monitor( 'mon_1' ) ), 'run_monitor succeeds' );
 		$deliveries_res = $client->list_monitor_deliveries( 'mon_1', array( 'limit' => 2 ) );
 		apiclay_assert( ! is_wp_error( $deliveries_res ), 'list_monitor_deliveries succeeds' );
 		apiclay_assert_same( 2, count( $deliveries_res['data']['deliveries'] ), 'list_monitor_deliveries slices deliveries client-side to limit=2' );
 		apiclay_assert( ! is_wp_error( $client->resume_webset( 'ws_1', array( 'max_cost_credits' => 2.5 ) ) ), 'resume_webset with max_cost_credits succeeds' );
-		apiclay_assert( ! is_wp_error( $client->list_automations() ), 'list_automations succeeds' );
-
-		$batch_call = $seen_rest[0];
-		$batch_body = json_decode( (string) $batch_call['body'], true );
-		apiclay_assert( isset( $batch_body['extract']['fields']['price'] ), 'extract_urls_batch sends extract spec inside JSON body' );
-		apiclay_assert( ! isset( $batch_call['headers']['X-ApiClay-Extract'] ), 'extract_urls_batch does not send ignored X-ApiClay-Extract header' );
-		apiclay_assert( false !== strpos( $seen_rest[2]['url'], 'only_approving=true' ), 'cancel_async_run forwards only_approving=true query param' );
-		apiclay_assert_same( null, $seen_rest[3]['body'], 'approve_async_run default omits body instead of sending []' );
-		apiclay_assert_same( '{"confirm":true}', $seen_rest[4]['body'], 'approve_async_run forwards non-empty JSON object body' );
 
 		$deliv_call = null;
 		foreach ( $seen_rest as $entry ) {
@@ -1631,7 +1603,7 @@ apiclay_test(
 	}
 );
 
-// 16. Second-pass red-team regressions: /extract async rejection, limit_response_size on MCP/test_connection, CI header dedupe, HEAD binary, proxy guards.
+// 16. /extract async rejection, limit_response_size on MCP/test_connection, CI header dedupe, HEAD binary, proxy guards.
 apiclay_test(
 	'Enforces /extract async rejection, MCP/ping response cap, case-insensitive header dedupe, HEAD caching, and proxy validation',
 	function () {
@@ -1640,13 +1612,9 @@ apiclay_test(
 		$mcp      = new ApiClay_MCP( $client );
 		$settings = new ApiClay_Settings( $client );
 
-		// 1. Unsupported async on /extract (GET & POST) rejected with clear error; non-object extract spec rejected.
+		// 1. Unsupported async on /extract is rejected with a clear error.
 		$ext_async = $client->extract( 'https://example.com', array( 'async' => true ) );
 		apiclay_assert( is_wp_error( $ext_async ) && 'apiclay_async_not_supported' === $ext_async->get_error_code(), 'extract() rejects unsupported async=true' );
-		$batch_async = $client->extract_urls_batch( array( 'https://example.com' ), array( 'async' => true ) );
-		apiclay_assert( is_wp_error( $batch_async ) && 'apiclay_async_not_supported' === $batch_async->get_error_code(), 'extract_urls_batch() rejects unsupported async=true' );
-		$bad_extract_spec = $client->extract_urls_batch( array( 'https://example.com' ), array( 'extract' => 'plain string' ) );
-		apiclay_assert( is_wp_error( $bad_extract_spec ) && 'apiclay_invalid_extract_spec' === $bad_extract_spec->get_error_code(), 'extract_urls_batch() rejects non-object extract spec' );
 
 		// 2. test_connection() and ApiClay_MCP::call_tool() both enforce limit_response_size.
 		$captured = array();

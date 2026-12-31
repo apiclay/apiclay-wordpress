@@ -36,34 +36,6 @@ class ApiClay_MCP {
 	const PROTOCOL_VERSION = '2025-06-18';
 
 	/**
-	 * Return all 18 hosted ApiClay MCP tool names supported by this client.
-	 *
-	 * @return array
-	 */
-	public static function supported_tools() {
-		return array(
-			'apiclay_search_apis',
-			'apiclay_describe_api',
-			'apiclay_call_api',
-			'apiclay_client_apps_list',
-			'apiclay_client_app_create',
-			'apiclay_client_app_add',
-			'apiclay_client_app_update',
-			'apiclay_client_app_call',
-			'apiclay_monitor_list',
-			'apiclay_monitor_create',
-			'apiclay_monitor_update',
-			'apiclay_monitor_delete',
-			'apiclay_webset_create',
-			'apiclay_webset_status',
-			'apiclay_webset_results',
-			'apiclay_extract_url',
-			'apiclay_import_spec',
-			'apiclay_api_create',
-		);
-	}
-
-	/**
 	 * Gateway client providing settings, API key, and sanitizers.
 	 *
 	 * @var ApiClay_Client

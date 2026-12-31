@@ -379,7 +379,7 @@
 			},
 			route: function () { return search.value.trim().replace( /^\/+|\/+$/g, '' ); },
 			// The call that the form asks for. Throws a message when something is missing.
-			read: function ( keepPlaces ) {
+			read: function () {
 				var route = search.value.trim().replace( /^\/+|\/+$/g, '' );
 				if ( route.indexOf( '/' ) <= 0 || /\s/.test( route ) ) {
 					search.focus();
@@ -400,15 +400,8 @@
 					if ( method.value === 'POST' && ! /^(string)?$/.test( input.dataset.type ) ) {
 						value = parsed( value );
 					}
-					if ( ! keepPlaces && route.indexOf( '{' + name + '}' ) >= 0 ) {
-						route = route.replace( '{' + name + '}', encodeURIComponent( value ) );
-						return;
-					}
 					params[ name ] = value;
 				} );
-				if ( ! keepPlaces && /[{}]/.test( route ) ) {
-					throw new Error( __( 'Fill in the inputs that are part of the address.', 'apiclay' ) );
-				}
 				return { route: route, method: method.value, params: params };
 			},
 		};
@@ -1658,7 +1651,7 @@
 		}
 
 		function read() {
-			var call   = api.read( true );
+			var call   = api.read();
 			var inputs = inputsOf( api, call );
 			var choice = which.read();
 			return {
@@ -1690,15 +1683,8 @@
 				var input  = read();
 				var got    = await rowsFor( input );
 				var params = Object.assign( {}, got.rows[ 0 ] );
-				var route  = input.route;
 				delete params.wc_product_id;
-				Object.keys( params ).forEach( function ( name ) {
-					if ( route.indexOf( '{' + name + '}' ) >= 0 ) {
-						route = route.replace( '{' + name + '}', encodeURIComponent( params[ name ] ) );
-						delete params[ name ];
-					}
-				} );
-				var data = await callApi( { route: route, method: input.method, params: params } );
+				var data = await callApi( { route: input.route, method: input.method, params: params } );
 				paths = placeOptions( data ).concat( placeOptions( data, true ) );
 				fillPaths();
 				table.append( fold( __( 'The answer', 'apiclay' ), h( 'pre', { tabindex: '0', text: JSON.stringify( data, null, 2 ).slice( 0, 20000 ) } ), true ) );
@@ -2141,7 +2127,7 @@
 					throw new Error( __( 'The link must start with https:// and have {sku} in it.', 'apiclay' ) );
 				}
 			} else {
-				out.call    = eachApi.read( true );
+				out.call    = eachApi.read();
 				out.inputs  = inputsOf( eachApi, out.call );
 				out.options = options.input.checked;
 				if ( ! out.inputs.some( function ( one ) { return one.from !== 'text'; } ) ) {
@@ -2336,20 +2322,14 @@
 						notes.noDetail.push( item.title );
 						return;
 					}
-					var route  = set.call.route;
 					var params = {};
 					set.inputs.forEach( function ( one ) {
 						var value = one.from === 'text' ? one.value : item.has[ one.from ];
-						if ( value === '' ) {
-							return;
-						}
-						if ( route.indexOf( '{' + one.name + '}' ) >= 0 ) {
-							route = route.replace( '{' + one.name + '}', function () { return encodeURIComponent( value ); } );
-						} else {
+						if ( value !== '' ) {
 							params[ one.name ] = value;
 						}
 					} );
-					add( item, item.title, 'call', { route: route, method: set.call.method, params: params } );
+					add( item, item.title, 'call', { route: set.call.route, method: set.call.method, params: params } );
 				} );
 			}
 			return { set: set, key: JSON.stringify( set ), notes: notes, items: out };

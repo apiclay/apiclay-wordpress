@@ -304,12 +304,23 @@ class ApiClay_Client {
 			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
 				return new WP_Error( 'apiclay_invalid_path', __( 'ApiClay route path contains invalid segments.', 'apiclay' ) );
 			}
-			if ( ! preg_match( '/^[A-Za-z0-9._~:@!$&\'()*+,;=%-]+$/', $segment ) ) {
+			// A part such as "{id}" stays as written: ApiClay takes its value as an input with that name.
+			if ( ! preg_match( '/^(?:[A-Za-z0-9._~:@!$&\'()*+,;=%-]|\{[A-Za-z0-9_-]+\})+$/', $segment ) ) {
 				return new WP_Error( 'apiclay_invalid_path', __( 'ApiClay route path contains unsupported characters.', 'apiclay' ) );
 			}
 		}
 
 		return $clean;
+	}
+
+	/**
+	 * Path in the form that a URL, a bulk job and a monitor accept: "{id}" becomes "%7Bid%7D".
+	 *
+	 * @param string $path Checked route path.
+	 * @return string
+	 */
+	public static function encode_path( $path ) {
+		return str_replace( array( '{', '}' ), array( '%7B', '%7D' ), $path );
 	}
 
 	/**
@@ -1054,7 +1065,7 @@ class ApiClay_Client {
 			return $custom_headers;
 		}
 
-		$url          = $this->get_gateway_url() . '/v1/api/' . $clean_vendor . '/' . $clean_path;
+		$url          = $this->get_gateway_url() . '/v1/api/' . $clean_vendor . '/' . self::encode_path( $clean_path );
 		$query_params = self::parse_query_params( $args['query'] );
 		if ( ! empty( $query_params ) ) {
 			$encoded_params = array();
@@ -1317,191 +1328,6 @@ class ApiClay_Client {
 			);
 		}
 		return $answer;
-	}
-
-	/**
-	 * Extract a batch of public webpages via POST /v1/api/apiclay/extract (NDJSON response).
-	 *
-	 * @param array $urls List of public http/https URLs.
-	 * @param array $args Optional: format/output_mode, render/render_mode, selector/html_selector, wait_until, extract (JSON object), proxy, bypass_allowed_routes, api_key.
-	 * @return array|WP_Error
-	 */
-	public function extract_urls_batch( $urls, $args = array() ) {
-		if ( ! is_array( $urls ) || empty( $urls ) ) {
-			return new WP_Error( 'apiclay_invalid_url', __( 'Provide a non-empty array of public http:// or https:// URLs.', 'apiclay' ) );
-		}
-
-		$clean_urls = array();
-		foreach ( array_values( $urls ) as $raw_url ) {
-			$cu = self::sanitize_extract_url( $raw_url );
-			if ( is_wp_error( $cu ) ) {
-				return $cu;
-			}
-			$clean_urls[] = $cu;
-		}
-
-		$args = is_array( $args ) ? $args : array();
-
-		if ( ! empty( $args['async'] ) ) {
-			return new WP_Error(
-				'apiclay_async_not_supported',
-				__( 'Background async mode (X-ApiClay-Async) is not supported on /v1/api/apiclay/extract. Use Websets (kind: "extract") for background batch extraction.', 'apiclay' )
-			);
-		}
-
-		$format = self::normalize_extract_format( isset( $args['output_mode'] ) ? $args['output_mode'] : ( isset( $args['format'] ) ? $args['format'] : 'markdown' ) );
-		if ( is_wp_error( $format ) ) {
-			return $format;
-		}
-
-		$render = self::sanitize_render_mode( isset( $args['render_mode'] ) ? $args['render_mode'] : ( isset( $args['render'] ) ? $args['render'] : 'auto' ) );
-		if ( is_wp_error( $render ) ) {
-			return $render;
-		}
-
-		$body = array(
-			'urls'        => $clean_urls,
-			'output_mode' => $format,
-			'render_mode' => $render,
-		);
-
-		$selector = trim( (string) ( isset( $args['html_selector'] ) ? $args['html_selector'] : ( isset( $args['selector'] ) ? $args['selector'] : '' ) ) );
-		if ( '' !== $selector ) {
-			if ( preg_match( '/[\x00-\x1f\x7f]/', $selector ) ) {
-				return new WP_Error( 'apiclay_invalid_selector', __( 'CSS selector must not contain control characters.', 'apiclay' ) );
-			}
-			$body['html_selector'] = $selector;
-		}
-
-		if ( isset( $args['wait_until'] ) && '' !== trim( (string) $args['wait_until'] ) ) {
-			$wait = trim( (string) $args['wait_until'] );
-			if ( preg_match( '/[\x00-\x1f\x7f]/', $wait ) ) {
-				return new WP_Error( 'apiclay_invalid_header', __( 'wait_until must not contain control characters.', 'apiclay' ) );
-			}
-			$body['wait_until'] = $wait;
-		}
-
-		if ( isset( $args['extract'] ) && null !== $args['extract'] && '' !== $args['extract'] ) {
-			$extract_spec = self::normalize_extract_spec( $args['extract'] );
-			if ( is_wp_error( $extract_spec ) ) {
-				return $extract_spec;
-			}
-			$body['extract'] = $extract_spec;
-		}
-
-		$headers      = array();
-		$proxy_header = $this->build_extract_proxy_header( isset( $args['proxy'] ) ? $args['proxy'] : null );
-		if ( is_wp_error( $proxy_header ) ) {
-			return $proxy_header;
-		}
-		if ( '' !== $proxy_header ) {
-			$headers['X-Proxy-Config'] = $proxy_header;
-		}
-
-		return $this->request(
-			'apiclay',
-			'extract',
-			array(
-				'method'                => 'POST',
-				'body'                  => $body,
-				'headers'               => $headers,
-				'cache_ttl'             => 0,
-				'bypass_allowed_routes' => ! empty( $args['bypass_allowed_routes'] ),
-				'api_key'               => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * Poll an async run via GET /v1/api/apiclay/runs/<run_id>.
-	 *
-	 * @param string $run_id Async run ID.
-	 * @param array  $args   Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function get_async_run( $run_id, $args = array() ) {
-		$clean_id = self::sanitize_bridge_id( $run_id, 'run_id' );
-		if ( is_wp_error( $clean_id ) ) {
-			return $clean_id;
-		}
-		$args = is_array( $args ) ? $args : array();
-		return $this->request(
-			'apiclay',
-			'runs/' . $clean_id,
-			array(
-				'method'                => 'GET',
-				'cache_ttl'             => 0,
-				'bypass_allowed_routes' => true,
-				'api_key'               => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * Cancel an async run via DELETE /v1/api/apiclay/runs/<run_id>.
-	 *
-	 * @param string     $run_id Async run ID.
-	 * @param array|bool $args   Optional: array with only_approving (bool) and/or api_key, or boolean shorthand for only_approving.
-	 * @return array|WP_Error
-	 */
-	public function cancel_async_run( $run_id, $args = array() ) {
-		$clean_id = self::sanitize_bridge_id( $run_id, 'run_id' );
-		if ( is_wp_error( $clean_id ) ) {
-			return $clean_id;
-		}
-		if ( is_bool( $args ) ) {
-			$args = array( 'only_approving' => $args );
-		} else {
-			$args = is_array( $args ) ? $args : array();
-		}
-		$query = array();
-		if ( ! empty( $args['only_approving'] ) ) {
-			$query['only_approving'] = 'true';
-		}
-		return $this->request(
-			'apiclay',
-			'runs/' . $clean_id,
-			array(
-				'method'                => 'DELETE',
-				'query'                 => $query,
-				'cache_ttl'             => 0,
-				'bypass_allowed_routes' => true,
-				'api_key'               => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * Approve a Stage 2 async run via POST /v1/api/apiclay/runs/<run_id>/approve.
-	 *
-	 * @param string            $run_id Async run ID.
-	 * @param array|object|null $body   Optional approval body object; empty arrays/null omit the body so "[]" is never sent.
-	 * @param array             $args   Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function approve_async_run( $run_id, $body = null, $args = array() ) {
-		$clean_id = self::sanitize_bridge_id( $run_id, 'run_id' );
-		if ( is_wp_error( $clean_id ) ) {
-			return $clean_id;
-		}
-		$send_body = null;
-		if ( is_array( $body ) && ! empty( $body ) ) {
-			$send_body = $body;
-		} elseif ( is_object( $body ) ) {
-			$send_body = $body;
-		}
-		$args = is_array( $args ) ? $args : array();
-		return $this->request(
-			'apiclay',
-			'runs/' . $clean_id . '/approve',
-			array(
-				'method'                => 'POST',
-				'body'                  => $send_body,
-				'cache_ttl'             => 0,
-				'bypass_allowed_routes' => true,
-				'api_key'               => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
 	}
 
 	/**
@@ -1911,66 +1737,6 @@ class ApiClay_Client {
 	}
 
 	/**
-	 * Search marketplace and owned private APIs via GET /v1/catalog/search (0 credits).
-	 *
-	 * @param array $args Optional: q, category, datasource_type, limit, cache_ttl, api_key.
-	 * @return array|WP_Error
-	 */
-	public function search_catalog( $args = array() ) {
-		$args  = is_array( $args ) ? $args : array();
-		$query = array();
-
-		if ( isset( $args['q'] ) && '' !== trim( (string) $args['q'] ) ) {
-			$query['q'] = sanitize_text_field( (string) $args['q'] );
-		}
-		if ( isset( $args['category'] ) && '' !== trim( (string) $args['category'] ) ) {
-			$query['category'] = sanitize_text_field( (string) $args['category'] );
-		}
-		if ( isset( $args['datasource_type'] ) && '' !== trim( (string) $args['datasource_type'] ) ) {
-			$query['datasource_type'] = sanitize_text_field( (string) $args['datasource_type'] );
-		}
-		if ( isset( $args['limit'] ) && '' !== trim( (string) $args['limit'] ) && ! is_bool( $args['limit'] ) ) {
-			$limit = absint( $args['limit'] );
-			if ( $limit > 0 ) {
-				$query['limit'] = (string) $limit;
-			}
-		}
-
-		return $this->bridge_request(
-			'GET',
-			'/v1/catalog/search',
-			array(
-				'query'     => $query,
-				'cache_ttl' => isset( $args['cache_ttl'] ) ? absint( $args['cache_ttl'] ) : 0,
-				'api_key'   => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * Inspect a single vendor's routes and pricing via GET /v1/catalog/<vendor> (0 credits).
-	 *
-	 * @param string $vendor Vendor slug.
-	 * @param array  $args   Optional: cache_ttl, api_key.
-	 * @return array|WP_Error
-	 */
-	public function get_catalog_vendor( $vendor, $args = array() ) {
-		$clean_vendor = self::sanitize_vendor( $vendor );
-		if ( is_wp_error( $clean_vendor ) ) {
-			return $clean_vendor;
-		}
-		$args = is_array( $args ) ? $args : array();
-		return $this->bridge_request(
-			'GET',
-			'/v1/catalog/' . rawurlencode( $clean_vendor ),
-			array(
-				'cache_ttl' => isset( $args['cache_ttl'] ) ? absint( $args['cache_ttl'] ) : 0,
-				'api_key'   => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
 	 * List scheduled monitors via GET /v1/monitors (0 credits).
 	 *
 	 * @param array $args Optional: api_key.
@@ -2179,23 +1945,6 @@ class ApiClay_Client {
 	}
 
 	/**
-	 * List recent batch Websets via GET /v1/websets (0 credits).
-	 *
-	 * @param array $args Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function list_websets( $args = array() ) {
-		$args = is_array( $args ) ? $args : array();
-		return $this->bridge_request(
-			'GET',
-			'/v1/websets',
-			array(
-				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
 	 * Get a single batch Webset via GET /v1/websets/<id> (0 credits).
 	 *
 	 * @param string $webset_id Webset ID.
@@ -2280,33 +2029,6 @@ class ApiClay_Client {
 	}
 
 	/**
-	 * Request a presigned export URL for a Webset via GET /v1/websets/<id>/export.<format> (0 credits).
-	 *
-	 * @param string $webset_id Webset ID.
-	 * @param string $format    Export format (e.g. 'jsonl' or 'csv').
-	 * @param array  $args      Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function export_webset( $webset_id, $format = 'jsonl', $args = array() ) {
-		$clean_id  = self::sanitize_bridge_id( $webset_id, 'webset_id' );
-		if ( is_wp_error( $clean_id ) ) {
-			return $clean_id;
-		}
-		$clean_fmt = self::sanitize_bridge_id( strtolower( trim( (string) $format ) ), 'format' );
-		if ( is_wp_error( $clean_fmt ) ) {
-			return $clean_fmt;
-		}
-		$args = is_array( $args ) ? $args : array();
-		return $this->bridge_request(
-			'GET',
-			'/v1/websets/' . $clean_id . '/export.' . $clean_fmt,
-			array(
-				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
 	 * Pause a running or queued Webset via POST /v1/websets/<id>/pause.
 	 *
 	 * @param string $webset_id Webset ID.
@@ -2376,102 +2098,6 @@ class ApiClay_Client {
 			'POST',
 			'/v1/websets/' . $clean_id . '/cancel',
 			array(
-				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * Permanently delete a Webset via DELETE /v1/websets/<id>.
-	 *
-	 * @param string $webset_id Webset ID.
-	 * @param array  $args      Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function delete_webset( $webset_id, $args = array() ) {
-		$clean_id = self::sanitize_bridge_id( $webset_id, 'webset_id' );
-		if ( is_wp_error( $clean_id ) ) {
-			return $clean_id;
-		}
-		$args = is_array( $args ) ? $args : array();
-		return $this->bridge_request(
-			'DELETE',
-			'/v1/websets/' . $clean_id,
-			array(
-				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * List saved Automations via GET /v1/automations (0 credits).
-	 *
-	 * @param array $args Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function list_automations( $args = array() ) {
-		$args = is_array( $args ) ? $args : array();
-		return $this->bridge_request(
-			'GET',
-			'/v1/automations',
-			array(
-				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * Create a saved Automation via POST /v1/automations.
-	 *
-	 * @param array $payload Automation payload object.
-	 * @param array $args    Optional: api_key.
-	 * @return array|WP_Error
-	 */
-	public function create_automation( $payload, $args = array() ) {
-		if ( ! is_array( $payload ) ) {
-			return new WP_Error( 'apiclay_invalid_automation', __( 'Automation payload must be an array.', 'apiclay' ) );
-		}
-		$args = is_array( $args ) ? $args : array();
-		return $this->bridge_request(
-			'POST',
-			'/v1/automations',
-			array(
-				'body'    => $payload,
-				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
-			)
-		);
-	}
-
-	/**
-	 * List Automation runs via GET /v1/automations/runs (0 credits).
-	 *
-	 * @param array $args Optional: automation_id, limit, api_key.
-	 * @return array|WP_Error
-	 */
-	public function list_automation_runs( $args = array() ) {
-		$args  = is_array( $args ) ? $args : array();
-		$query = array();
-		if ( isset( $args['automation_id'] ) && '' !== trim( (string) $args['automation_id'] ) ) {
-			$clean_id = self::sanitize_bridge_id( $args['automation_id'], 'automation_id' );
-			if ( is_wp_error( $clean_id ) ) {
-				return $clean_id;
-			}
-			$query['automation_id'] = $clean_id;
-		}
-		if ( array_key_exists( 'limit', $args ) && null !== $args['limit'] && '' !== trim( (string) $args['limit'] ) ) {
-			if ( is_bool( $args['limit'] ) || ! is_numeric( $args['limit'] ) ) {
-				return new WP_Error( 'apiclay_invalid_limit', __( 'limit must be a positive integer.', 'apiclay' ) );
-			}
-			$limit = (int) $args['limit'];
-			if ( $limit > 0 ) {
-				$query['limit'] = (string) $limit;
-			}
-		}
-		return $this->bridge_request(
-			'GET',
-			'/v1/automations/runs',
-			array(
-				'query'   => $query,
 				'api_key' => isset( $args['api_key'] ) ? $args['api_key'] : null,
 			)
 		);

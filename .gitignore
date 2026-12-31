@@ -1,8 +1,7 @@
 # OS and editor metadata
 .DS_Store
 Thumbs.db
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea/
 *.swp
 *.swo
@@ -11,12 +10,14 @@ Thumbs.db
 # Environment, credentials, keys, and logs
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 *.p12
 *.jks
 *.log
+credentials*.json
+client_secret*.json
+.npmrc
 
 # PHP / WordPress build and test artifacts
 # Anchor /vendor/ to repo root so assets/js/vendor/apiclay-web.js remains tracked.
@@ -30,3 +31,7 @@ phpunit.xml.local
 node_modules/
 npm-debug.log*
 coverage/
+
+# Local AI and indexing tools
+.claude/
+graft/

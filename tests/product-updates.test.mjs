@@ -383,7 +383,7 @@ test('An API call for each product fills its inputs, and only the pasted SKUs ar
 	ui.route(1, { ...OK, path: 'item/{sku}', fields: [{ name: 'sku' }, { name: 'lang' }], inputs: { lang: 'en' } });
 	await ui.press('Try the first product');
 	assert.deepEqual(ui.used('update_list')[0].input, { needs: ['sku'], options: false, ids: [4] });
-	assert.deepEqual(ui.used('call')[0].input, { route: 'supplier/item/K%201', method: 'GET', params: { lang: 'en' } });
+	assert.deepEqual(ui.used('call')[0].input, { route: 'supplier/item/{sku}', method: 'GET', params: { sku: 'K 1', lang: 'en' } });
 	assert.match(ui.text(), /Not in your store \(1\)/);
 });
 

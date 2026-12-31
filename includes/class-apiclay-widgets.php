@@ -95,7 +95,7 @@ class ApiClay_Widgets {
 			return $route;
 		}
 		if ( preg_match( '/[{}]/', $route ) ) {
-			return new WP_Error( 'apiclay_widget', __( 'Search for an API and choose a route first.', 'apiclay' ) );
+			return new WP_Error( 'apiclay_widget', __( 'This route cannot be used in a widget, because a part of its address changes. Use the shortcode or the ApiClay Data block.', 'apiclay' ) );
 		}
 		if ( 0 === stripos( $route, 'apiclay/' ) ) {
 			return new WP_Error( 'apiclay_widget', __( 'A widget can use the APIs of the marketplace only.', 'apiclay' ) );

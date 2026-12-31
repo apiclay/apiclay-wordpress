@@ -382,7 +382,7 @@ class ApiClay_Monitors {
 		$params = isset( $input['params'] ) && is_array( $input['params'] ) ? $input['params'] : array();
 		$target = array(
 			'vendor' => $vendor,
-			'path'   => $path,
+			'path'   => ApiClay_Client::encode_path( $path ),
 			'method' => $post ? 'POST' : 'GET',
 		);
 		if ( $params && $post ) {

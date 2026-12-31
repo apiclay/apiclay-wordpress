@@ -848,11 +848,9 @@ class ApiClay_Store {
 	 * @return array|WP_Error
 	 */
 	public function fill_start( $input ) {
-		$route = isset( $input['route'] ) ? trim( (string) $input['route'], " /" ) : '';
-		// "{id}" in the address is filled for each product, so it is left out of the check only.
-		$checked = ApiClay_Client::sanitize_full_route( preg_replace( '/\{([A-Za-z0-9_-]+)\}/', '$1', $route ) );
-		if ( is_wp_error( $checked ) ) {
-			return $checked;
+		$route = ApiClay_Client::sanitize_full_route( isset( $input['route'] ) ? (string) $input['route'] : '' );
+		if ( is_wp_error( $route ) ) {
+			return $route;
 		}
 		list( $vendor, $path ) = explode( '/', $route, 2 );
 		if ( ! $this->client->is_route_allowed( $vendor, $path ) ) {
@@ -894,7 +892,7 @@ class ApiClay_Store {
 		foreach ( array_unique( $built['names'] ) as $name ) {
 			$mapping[] = array(
 				'column' => $name,
-				'target' => false !== strpos( $path, '{' . $name . '}' ) ? 'path' : ( 'POST' === $method ? 'body' : 'query' ),
+				'target' => 'POST' === $method ? 'body' : 'query',
 				'name'   => $name,
 			);
 		}
@@ -906,7 +904,7 @@ class ApiClay_Store {
 				'rows'             => $built['rows'],
 				'target'           => array(
 					'vendor' => $vendor,
-					'path'   => $path,
+					'path'   => ApiClay_Client::encode_path( $path ),
 					'method' => $method,
 				),
 				'mapping'          => $mapping,
