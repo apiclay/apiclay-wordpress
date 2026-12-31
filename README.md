@@ -1,6 +1,6 @@
-# ApiClay for WordPress
+# ApiClay: REST API Connector and Web Scraper Plugin for WordPress and WooCommerce
 
-Use live data from the APIs on [ApiClay](https://apiclay.com) in WordPress and WooCommerce. Show it on pages, turn web pages into drafts, add and update products, and get an email when a price changes. One API key works for every API.
+Connect WordPress to the REST APIs on [ApiClay](https://apiclay.com) without writing code. Show live API data with a Gutenberg block or shortcode, turn web pages into drafts, import WooCommerce products from links, bulk update prices and stock by SKU, and get price change alerts. One API key works for every API.
 
 ## What it does
 
@@ -17,6 +17,15 @@ The **ApiClay** page in WordPress has these tabs:
 | Settings | API key, caching, allowed routes, proxy, and tools for developers. |
 
 There are two more pages: **URL Importer** saves one web page as a draft, and **Publisher Bridge** offers your own posts or products as an API.
+
+## Common uses
+
+- Bulk update WooCommerce prices, buy prices and stock from a supplier API, by SKU or barcode
+- Import WooCommerce products from a link
+- Show live weather, exchange rates or recipes on a WordPress page
+- Turn web pages into WordPress drafts
+- Get an email when a price changes
+- Offer your WordPress posts or products as a REST API
 
 ## Requirements
 
