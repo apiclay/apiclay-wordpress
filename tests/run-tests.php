@@ -156,10 +156,51 @@ apiclay_test(
 		apiclay_assert_same( false, $third['cached'], 'cache invalidated after bump' );
 		apiclay_assert_same( 2, $calls, 'fresh HTTP call executed' );
 
-		// POST requests are never cached.
+		// POST requests of PHP code are never cached.
 		$client->request( 'finance', 'quote', array( 'method' => 'POST', 'body' => array( 'symbol' => 'AAPL' ) ) );
 		$client->request( 'finance', 'quote', array( 'method' => 'POST', 'body' => array( 'symbol' => 'AAPL' ) ) );
 		apiclay_assert_same( 4, $calls, 'POST requests bypass GET cache' );
+	}
+);
+
+// 2b. Page views: POST answers are cached per body, and a failure is remembered.
+apiclay_test(
+	'Page views cache POST answers per body and do not repeat a failed call',
+	function () {
+		update_option(
+			APICLAY_OPTION_KEY,
+			array(
+				'api_key'           => 'apiclay_test_secret_123',
+				'default_cache_ttl' => 300,
+			)
+		);
+		$calls = 0;
+		$code  = 200;
+		ApiClay_WP_Test_State::$http_handler = function () use ( &$calls, &$code ) {
+			$calls++;
+			return array(
+				'response' => array( 'code' => $code ),
+				'body'     => json_encode( array( 'n' => $calls ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$client = new ApiClay_Client();
+		$page   = function ( $symbol ) use ( $client ) {
+			return $client->request( 'finance', 'quote', array( 'method' => 'POST', 'body' => array( 'symbol' => $symbol ), 'page_view' => true ) );
+		};
+		$page( 'AAPL' );
+		$again = $page( 'AAPL' );
+		apiclay_assert_same( 1, $calls, 'same POST body served from cache' );
+		apiclay_assert_same( true, $again['cached'], 'POST answer marked as cached' );
+		$page( 'MSFT' );
+		apiclay_assert_same( 2, $calls, 'another POST body is another call' );
+
+		$code   = 500;
+		$first  = $page( 'FAIL' );
+		$second = $page( 'FAIL' );
+		apiclay_assert( is_wp_error( $first ) && is_wp_error( $second ), 'failure returned both times' );
+		apiclay_assert_same( $first->get_error_code(), $second->get_error_code(), 'same error code' );
+		apiclay_assert_same( 3, $calls, 'failed call not repeated' );
 	}
 );
 
@@ -361,7 +402,7 @@ apiclay_test(
 
 // 6. Importer capability check, Markdown-to-blocks conversion, draft creation.
 apiclay_test(
-	'Importer enforces edit_posts and creates sanitized Gutenberg draft post',
+	'Importer enforces edit_others_posts and creates sanitized Gutenberg draft post',
 	function () {
 		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_key_123' ) );
 		ApiClay_WP_Test_State::$http_handler = function () {
@@ -375,12 +416,12 @@ apiclay_test(
 		$client   = new ApiClay_Client();
 		$importer = new ApiClay_Importer( $client );
 
-		ApiClay_WP_Test_State::$caps['edit_posts'] = false;
-		$denied                                    = $importer->import_url_to_draft( array( 'url' => 'https://example.com/a' ) );
-		apiclay_assert( is_wp_error( $denied ) && 'apiclay_forbidden' === $denied->get_error_code(), 'edit_posts required' );
+		ApiClay_WP_Test_State::$caps['edit_others_posts'] = false;
+		$denied = $importer->import_url_to_draft( array( 'url' => 'https://example.com/a' ) );
+		apiclay_assert( is_wp_error( $denied ) && 'apiclay_forbidden' === $denied->get_error_code(), 'edit_others_posts required' );
 
-		ApiClay_WP_Test_State::$caps['edit_posts'] = true;
-		$created                                   = $importer->import_url_to_draft(
+		ApiClay_WP_Test_State::$caps['edit_others_posts'] = true;
+		$created = $importer->import_url_to_draft(
 			array(
 				'url'         => 'https://example.com/a',
 				'post_status' => 'publish', // Must be coerced to draft!
@@ -393,6 +434,103 @@ apiclay_test(
 		$post = get_post( $created['post_id'] );
 		apiclay_assert( false !== strpos( $post->post_content, '<!-- wp:paragraph -->' ), 'Gutenberg paragraph block created' );
 		apiclay_assert_same( 'https://example.com/a', get_post_meta( $created['post_id'], '_apiclay_source_url', true ), 'source provenance saved' );
+	}
+);
+
+apiclay_test(
+	'Importer turns Markdown into blocks and keeps outside content harmless',
+	function () {
+		$title  = '';
+		$blocks = ApiClay_Importer::markdown_to_blocks(
+			implode(
+				"\n",
+				array(
+					'# **Big** [Title](https://example.com/)',
+					'',
+					'One **bold** and *italic* [link](https://example.com/a_(b)?x=1)',
+					'second line',
+					'',
+					'[![Logo](https://example.com/l.png)](https://example.com/)',
+					'',
+					'3. three',
+					'4. four',
+					'   - nested `a < b`',
+					'',
+					'> quoted',
+					'> > deeper',
+					'',
+					'  ```php',
+					'  if ( $a ) {',
+					'    [gallery]',
+					'  }',
+					'  ```',
+					'',
+					'[apiclay vendor="x"] <script>alert(1)</script> [bad](javascript:alert(1)) <!-- wp:html -->',
+				)
+			),
+			$title
+		);
+
+		apiclay_assert_same( 'Big Title', $title, 'title has no Markdown signs' );
+		apiclay_assert_same( 6, count( $blocks ), 'one block per part' );
+		apiclay_assert_same( "<!-- wp:paragraph -->\n<p>One <strong>bold</strong> and <em>italic</em> <a href=\"https://example.com/a_(b)?x=1\">link</a><br>second line</p>\n<!-- /wp:paragraph -->", $blocks[0], 'paragraph' );
+		apiclay_assert_same( "<!-- wp:image {\"linkDestination\":\"custom\"} -->\n<figure class=\"wp-block-image\"><a href=\"https://example.com/\"><img src=\"https://example.com/l.png\" alt=\"Logo\"/></a></figure>\n<!-- /wp:image -->", $blocks[1], 'linked image' );
+		apiclay_assert( 0 === strpos( $blocks[2], '<!-- wp:list {"ordered":true,"start":3} -->' ) && 3 === substr_count( $blocks[2], '<li>' ), 'numbered list keeps its first number' );
+		apiclay_assert( false !== strpos( $blocks[2], '<code>a &lt; b</code>' ), 'inline code' );
+		apiclay_assert( 0 === strpos( $blocks[3], '<!-- wp:quote -->' ) && false !== strpos( $blocks[3], '<p>quoted<br>deeper</p>' ), 'quote' );
+		apiclay_assert( false !== strpos( $blocks[4], "<code>if ( \$a ) {\n  &#91;gallery]\n}</code>" ), 'code block without the list indentation' );
+		apiclay_assert( false === strpos( $blocks[5], '[' ), 'shortcodes cannot run' );
+		apiclay_assert( false === strpos( $blocks[5], '<script' ) && false === strpos( $blocks[5], 'javascript:alert(1)"' ), 'no script' );
+		apiclay_assert_same( 2, substr_count( $blocks[5], '<!-- ' ), 'no block comment from the page' );
+	}
+);
+
+apiclay_test(
+	'Import and Publisher forms redirect after success and show the notice once',
+	function () {
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_key_123' ) );
+		ApiClay_WP_Test_State::$caps['edit_others_posts'] = true;
+		ApiClay_WP_Test_State::$caps['manage_options']    = true;
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => 'Hello',
+				'headers'  => array( 'content-type' => 'text/markdown' ),
+			);
+		};
+
+		$_POST    = array(
+			'apiclay_import_submit' => '1',
+			'apiclay_url'           => 'https://example.com/a',
+		);
+		$location = '';
+		try {
+			( new ApiClay_Importer( new ApiClay_Client() ) )->maybe_handle_post_request();
+		} catch ( ApiClay_Test_Exit_Exception $e ) {
+			$location = $e->getMessage();
+		}
+		apiclay_assert( false !== strpos( $location, 'page=apiclay-importer' ), 'import redirects' );
+		apiclay_assert( is_array( get_transient( 'apiclay_import_notice_1' ) ), 'import notice kept for the next page' );
+
+		// A new token is shown on the page itself: no redirect, and it is never saved.
+		$publisher = new ApiClay_Publisher();
+		delete_option( APICLAY_PUBLISHER_OPTION_KEY );
+		$_POST = array(
+			'apiclay_publisher_save'    => '1',
+			'apiclay_publisher_enabled' => '1',
+		);
+		$publisher->handle_admin_actions();
+		apiclay_assert_same( false, get_transient( 'apiclay_publisher_notice_1' ), 'new token page does not redirect' );
+
+		$location = '';
+		try {
+			( new ApiClay_Publisher() )->handle_admin_actions();
+		} catch ( ApiClay_Test_Exit_Exception $e ) {
+			$location = $e->getMessage();
+		}
+		apiclay_assert( false !== strpos( $location, 'page=apiclay-publisher' ), 'second save redirects' );
+		$_POST = array();
+		delete_option( APICLAY_PUBLISHER_OPTION_KEY );
 	}
 );
 
@@ -1609,6 +1747,99 @@ apiclay_test(
 			)
 		);
 		apiclay_assert_same( '', isset( $bad_legacy['extract_proxy_password'] ) ? $bad_legacy['extract_proxy_password'] : '', 'legacy extract_custom_proxy rejects control chars in password' );
+	}
+);
+
+// 17. Live-gateway POLICY_LIMIT_EXCEEDED (429 vs 405/413) and SOURCE_UNAVAILABLE (upstream vs ApiClay) error contract.
+apiclay_test(
+	'Gates POLICY_LIMIT_EXCEEDED to 429 and attributes SOURCE_UNAVAILABLE on /extract to upstream while preserving genuine ApiClay codes',
+	function () {
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_contract_key' ) );
+		$client = new ApiClay_Client();
+
+		// 1. Non-429 POLICY_LIMIT_EXCEEDED (HTTP 405 and 413) must NOT map to apiclay_rate_limited or hardcode status 429.
+		foreach ( array( 405, 413 ) as $policy_status ) {
+			ApiClay_WP_Test_State::$http_handler = function () use ( $policy_status ) {
+				return array(
+					'response' => array( 'code' => $policy_status ),
+					'body'     => json_encode(
+						array(
+							'error'   => 'POLICY_LIMIT_EXCEEDED',
+							'code'    => 'POLICY_LIMIT_EXCEEDED',
+							'message' => 'Request rejected by policy',
+						)
+					),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			};
+			$err = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+			apiclay_assert( is_wp_error( $err ), "HTTP {$policy_status} POLICY_LIMIT_EXCEEDED returns WP_Error" );
+			apiclay_assert( 'apiclay_rate_limited' !== $err->get_error_code(), "HTTP {$policy_status} POLICY_LIMIT_EXCEEDED is not classified as rate limit" );
+			apiclay_assert_same( $policy_status, $err->get_error_data()['status'], "HTTP {$policy_status} POLICY_LIMIT_EXCEEDED preserves actual status" );
+			apiclay_assert_same( 'apiclay', $err->get_error_data()['source'], "HTTP {$policy_status} POLICY_LIMIT_EXCEEDED stays source=apiclay" );
+		}
+
+		// 2. HTTP 429 POLICY_LIMIT_EXCEEDED IS classified as apiclay_rate_limited with source=apiclay.
+		ApiClay_WP_Test_State::$http_handler = function () {
+			return array(
+				'response' => array( 'code' => 429 ),
+				'body'     => json_encode(
+					array(
+						'error'   => 'POLICY_LIMIT_EXCEEDED',
+						'code'    => 'POLICY_LIMIT_EXCEEDED',
+						'message' => 'Too many requests',
+					)
+				),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		$err_429 = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+		apiclay_assert_same( 'apiclay_rate_limited', $err_429->get_error_code(), 'HTTP 429 POLICY_LIMIT_EXCEEDED maps to apiclay_rate_limited' );
+		apiclay_assert_same( 429, $err_429->get_error_data()['status'], 'HTTP 429 POLICY_LIMIT_EXCEEDED status is 429' );
+		apiclay_assert_same( 'apiclay', $err_429->get_error_data()['source'], 'HTTP 429 POLICY_LIMIT_EXCEEDED source is apiclay' );
+
+		// 3. Target webpage 401/402/403/429 SOURCE_UNAVAILABLE on /v1/api/apiclay/extract maps to upstream apiclay_called_api_error.
+		foreach ( array( 401, 402, 403, 429 ) as $target_status ) {
+			ApiClay_WP_Test_State::$http_handler = function () use ( $target_status ) {
+				return array(
+					'response' => array( 'code' => $target_status ),
+					'body'     => json_encode(
+						array(
+							'error'   => 'SOURCE_UNAVAILABLE',
+							'code'    => 'SOURCE_UNAVAILABLE',
+							'message' => 'Upstream answered HTTP ' . $target_status,
+						)
+					),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			};
+			$ext_err = $client->extract( 'https://example.com/protected', array( 'cache_ttl' => 0 ) );
+			apiclay_assert( is_wp_error( $ext_err ), "Extract HTTP {$target_status} SOURCE_UNAVAILABLE returns WP_Error" );
+			apiclay_assert_same( 'apiclay_called_api_error', $ext_err->get_error_code(), "Extract HTTP {$target_status} SOURCE_UNAVAILABLE maps to apiclay_called_api_error" );
+			apiclay_assert_same( $target_status, $ext_err->get_error_data()['status'], "Extract HTTP {$target_status} SOURCE_UNAVAILABLE preserves status" );
+			apiclay_assert_same( 'upstream', $ext_err->get_error_data()['source'], "Extract HTTP {$target_status} SOURCE_UNAVAILABLE maps to source=upstream" );
+		}
+
+		// 4. Genuine ApiClay refusal codes (ROUTE_NOT_ALLOWED, DOMAIN_NOT_ALLOWED) remain source=apiclay.
+		foreach ( array( 'ROUTE_NOT_ALLOWED', 'DOMAIN_NOT_ALLOWED' ) as $refusal_code ) {
+			ApiClay_WP_Test_State::$http_handler = function () use ( $refusal_code ) {
+				return array(
+					'response' => array( 'code' => 403 ),
+					'body'     => json_encode(
+						array(
+							'error'   => $refusal_code,
+							'code'    => $refusal_code,
+							'message' => 'Blocked by ApiClay policy',
+						)
+					),
+					'headers'  => array( 'content-type' => 'application/json' ),
+				);
+			};
+			$ref_err = $client->request( 'vendor', 'items', array( 'cache_ttl' => 0 ) );
+			apiclay_assert( is_wp_error( $ref_err ), "{$refusal_code} returns WP_Error" );
+			apiclay_assert( 'apiclay_called_api_error' !== $ref_err->get_error_code(), "{$refusal_code} is not blamed on upstream" );
+			apiclay_assert_same( 'apiclay', $ref_err->get_error_data()['source'], "{$refusal_code} stays source=apiclay" );
+		}
 	}
 );
 

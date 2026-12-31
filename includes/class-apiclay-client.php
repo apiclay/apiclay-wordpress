@@ -25,6 +25,14 @@ class ApiClay_Client {
 	 */
 	const MAX_CACHE_TTL = 604800;
 
+	/** Seconds for which a failed call of a page view is remembered. */
+	const FAILURE_TTL = 60;
+
+	/**
+	 * Longest wait in seconds for one call of the ApiClay page. ApiClay may take 120 seconds for a page.
+	 */
+	const MAX_TOOL_TIMEOUT = 125;
+
 	/**
 	 * Maximum request timeout in seconds.
 	 *
@@ -810,9 +818,10 @@ class ApiClay_Client {
 	 * @param string $url     Full request URL.
 	 * @param array  $headers Non-secret request headers affecting representation.
 	 * @param string $api_key Effective API key used for the request.
+	 * @param string $body    Request body of a cached POST, empty for all other calls.
 	 * @return string
 	 */
-	public static function build_cache_key( $method, $url, $headers = array(), $api_key = '' ) {
+	public static function build_cache_key( $method, $url, $headers = array(), $api_key = '', $body = '' ) {
 		$vary = array();
 		foreach ( $headers as $k => $v ) {
 			$lk = strtolower( (string) $k );
@@ -827,10 +836,30 @@ class ApiClay_Client {
 
 		$fingerprint = hash(
 			'sha256',
-			$method . "\0" . $url . "\0" . wp_json_encode( $vary ) . "\0" . $key_hash
+			$method . "\0" . $url . "\0" . wp_json_encode( $vary ) . "\0" . $key_hash . ( '' !== $body ? "\0" . $body : '' )
 		);
 
 		return 'apiclay_c' . self::get_cache_version() . '_' . substr( $fingerprint, 0, 32 );
+	}
+
+	/**
+	 * Keep a failed call for a short time, so a broken API does not slow down every page view.
+	 *
+	 * @param string   $cache_key Cache key of the call.
+	 * @param WP_Error $error     The failure.
+	 * @return WP_Error The same failure.
+	 */
+	private static function remember_failure( $cache_key, $error ) {
+		set_transient(
+			$cache_key,
+			array(
+				'failed_code'    => $error->get_error_code(),
+				'failed_message' => $error->get_error_message(),
+				'failed_data'    => $error->get_error_data(),
+			),
+			self::FAILURE_TTL
+		);
+		return $error;
 	}
 
 	/**
@@ -911,11 +940,11 @@ class ApiClay_Client {
 		if ( is_string( $raw ) ) {
 			$trimmed = trim( $raw );
 			if ( '' === $trimmed ) {
-				return new WP_Error( 'apiclay_invalid_extract_spec', __( 'Declarative extract spec must be a non-empty JSON object.', 'apiclay' ) );
+				return new WP_Error( 'apiclay_invalid_extract_spec', __( 'The extract setting must be a non-empty JSON object.', 'apiclay' ) );
 			}
 			$decoded = json_decode( $trimmed, true );
 			if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
-				return new WP_Error( 'apiclay_invalid_extract_spec', __( 'Declarative extract spec must be a valid JSON object.', 'apiclay' ) );
+				return new WP_Error( 'apiclay_invalid_extract_spec', __( 'The extract setting must be a valid JSON object.', 'apiclay' ) );
 			}
 		} elseif ( is_object( $raw ) ) {
 			$decoded = json_decode( (string) wp_json_encode( $raw ), true );
@@ -924,11 +953,11 @@ class ApiClay_Client {
 		}
 
 		if ( ! is_array( $decoded ) || empty( $decoded ) ) {
-			return new WP_Error( 'apiclay_invalid_extract_spec', __( 'Declarative extract spec must be a non-empty JSON object.', 'apiclay' ) );
+			return new WP_Error( 'apiclay_invalid_extract_spec', __( 'The extract setting must be a non-empty JSON object.', 'apiclay' ) );
 		}
 
 		if ( array_keys( $decoded ) === range( 0, count( $decoded ) - 1 ) ) {
-			return new WP_Error( 'apiclay_invalid_extract_spec', __( 'Declarative extract spec must be a JSON object, not a list.', 'apiclay' ) );
+			return new WP_Error( 'apiclay_invalid_extract_spec', __( 'The extract setting must be a JSON object, not a list.', 'apiclay' ) );
 		}
 
 		return $decoded;
@@ -939,7 +968,9 @@ class ApiClay_Client {
 	 *
 	 * @param string $vendor Vendor slug.
 	 * @param string $path   Route path.
-	 * @param array  $args   Optional arguments: method, query, body, headers, cache_ttl, bypass_allowed_routes, api_key.
+	 * @param array  $args   Optional arguments: method, query, body, headers, cache_ttl, bypass_allowed_routes, api_key, page_view.
+	 *                       page_view is for calls made while a page is shown: the answer of a POST is cached too,
+	 *                       and a failed call is not repeated for FAILURE_TTL seconds.
 	 * @return array|WP_Error
 	 */
 	public function request( $vendor, $path, $args = array() ) {
@@ -963,6 +994,9 @@ class ApiClay_Client {
 			'cache_ttl'             => null,
 			'bypass_allowed_routes' => false,
 			'api_key'               => null,
+			'page_view'             => false,
+			// Seconds, for the slow calls of the ApiClay page only. Null for the saved setting.
+			'timeout'               => null,
 		);
 		$args     = wp_parse_args( $args, $defaults );
 
@@ -1044,11 +1078,23 @@ class ApiClay_Client {
 		}
 		$cache_ttl = null === $args['cache_ttl'] ? $this->get_default_cache_ttl() : absint( $args['cache_ttl'] );
 		$cache_ttl = min( self::MAX_CACHE_TTL, $cache_ttl );
-		$cacheable = ! $is_async && ( 'GET' === $method || 'HEAD' === $method ) && $cache_ttl > 0;
-		$cache_key = $cacheable ? self::build_cache_key( $method, $url, $custom_headers, $api_key ) : '';
+		$page_view = ! empty( $args['page_view'] );
+		$cacheable = ! $is_async && ( 'GET' === $method || 'HEAD' === $method || ( $page_view && 'POST' === $method ) ) && $cache_ttl > 0;
+		$cache_key = '';
+		if ( $cacheable ) {
+			$body_text = '';
+			if ( 'POST' === $method && null !== $args['body'] ) {
+				$body_text = is_string( $args['body'] ) ? $args['body'] : (string) wp_json_encode( $args['body'] );
+			}
+			$cache_key = self::build_cache_key( $method, $url, $custom_headers, $api_key, $body_text );
+		}
+		$remember_failure = $cacheable && $page_view;
 
 		if ( $cacheable ) {
 			$cached = get_transient( $cache_key );
+			if ( $remember_failure && is_array( $cached ) && isset( $cached['failed_code'], $cached['failed_message'] ) ) {
+				return new WP_Error( $cached['failed_code'], $cached['failed_message'], isset( $cached['failed_data'] ) ? $cached['failed_data'] : '' );
+			}
 			if ( is_array( $cached ) && isset( $cached['status'] ) ) {
 				$cached['cached'] = true;
 				return $cached;
@@ -1071,7 +1117,7 @@ class ApiClay_Client {
 
 		$http_args = array(
 			'method'              => $method,
-			'timeout'             => $this->get_timeout(),
+			'timeout'             => null === $args['timeout'] ? $this->get_timeout() : max( 5, min( self::MAX_TOOL_TIMEOUT, absint( $args['timeout'] ) ) ),
 			'redirection'         => 0,
 			'limit_response_size' => self::MAX_RESPONSE_BYTES,
 			'sslverify'           => true,
@@ -1102,7 +1148,7 @@ class ApiClay_Client {
 
 		$response = wp_remote_request( $url, $http_args );
 		if ( is_wp_error( $response ) ) {
-			return new WP_Error(
+			$error = new WP_Error(
 				'apiclay_http_error',
 				sprintf(
 					/* translators: %s: transport error message. */
@@ -1110,6 +1156,7 @@ class ApiClay_Client {
 					$response->get_error_message()
 				)
 			);
+			return $remember_failure ? self::remember_failure( $cache_key, $error ) : $error;
 		}
 
 		$status       = (int) wp_remote_retrieve_response_code( $response );
@@ -1117,7 +1164,8 @@ class ApiClay_Client {
 		$content_type = (string) wp_remote_retrieve_header( $response, 'content-type' );
 
 		if ( $status < 200 || $status >= 300 ) {
-			return $this->build_gateway_error( $status, $raw_body, true );
+			$error = $this->build_gateway_error( $status, $raw_body, true );
+			return $remember_failure ? self::remember_failure( $cache_key, $error ) : $error;
 		}
 
 		$is_binary = ( 'HEAD' !== $method && 204 !== $status && 205 !== $status && ! self::is_text_content_type( $content_type ) );
@@ -1198,6 +1246,8 @@ class ApiClay_Client {
 			'proxy'                 => null,
 			'cache_ttl'             => 3600,
 			'bypass_allowed_routes' => false,
+			'page_view'             => false,
+			'timeout'               => null,
 		);
 		$args     = wp_parse_args( $args, $defaults );
 
@@ -1239,7 +1289,7 @@ class ApiClay_Client {
 			$headers['X-Proxy-Config'] = $proxy_header;
 		}
 
-		return $this->request(
+		$answer = $this->request(
 			'apiclay',
 			'extract',
 			array(
@@ -1249,8 +1299,24 @@ class ApiClay_Client {
 				'extract'               => $args['extract'],
 				'cache_ttl'             => null === $args['cache_ttl'] ? 3600 : absint( $args['cache_ttl'] ),
 				'bypass_allowed_routes' => ! empty( $args['bypass_allowed_routes'] ),
+				'page_view'             => ! empty( $args['page_view'] ),
+				'timeout'               => $args['timeout'],
 			)
 		);
+		if ( is_wp_error( $answer ) && false !== strpos( $answer->get_error_message(), 'data cap' ) ) {
+			$proxy = json_decode( $proxy_header, true );
+			$cap   = is_array( $proxy ) && isset( $proxy['cap_bytes'] ) ? absint( $proxy['cap_bytes'] ) : 0;
+			return new WP_Error(
+				$answer->get_error_code(),
+				sprintf(
+					/* translators: %s: data limit, like 2 MB. */
+					__( 'This page needs more data than your limit of %s. Raise "Per-call proxy data cap" in the Settings tab, then try again.', 'apiclay' ),
+					size_format( $cap )
+				),
+				$answer->get_error_data()
+			);
+		}
+		return $answer;
 	}
 
 	/**
@@ -2425,19 +2491,26 @@ class ApiClay_Client {
 	 * @return WP_Error
 	 */
 	private function build_gateway_error( $status, $raw_body, $is_called_api = false ) {
-		$decoded   = json_decode( $raw_body, true );
-		$raw_code  = ( is_array( $decoded ) && isset( $decoded['code'] ) && is_string( $decoded['code'] ) ) ? trim( $decoded['code'] ) : '';
-		$raw_error = ( is_array( $decoded ) && isset( $decoded['error'] ) && is_string( $decoded['error'] ) ) ? trim( $decoded['error'] ) : '';
-		$own_code  = ( '' !== $raw_code && $raw_code === $raw_error ) ? strtoupper( $raw_code ) : '';
-		$code      = '' !== $raw_code ? sanitize_key( $raw_code ) : '';
+		$decoded             = json_decode( $raw_body, true );
+		$raw_code            = ( is_array( $decoded ) && isset( $decoded['code'] ) && is_string( $decoded['code'] ) ) ? trim( $decoded['code'] ) : '';
+		$raw_error           = ( is_array( $decoded ) && isset( $decoded['error'] ) && is_string( $decoded['error'] ) ) ? trim( $decoded['error'] ) : '';
+		$own_code            = ( '' !== $raw_code && $raw_code === $raw_error ) ? strtoupper( $raw_code ) : '';
+		$is_own_apiclay_code = ( '' !== $own_code && 'SOURCE_UNAVAILABLE' !== $own_code );
+		$code                = '' !== $raw_code ? sanitize_key( $raw_code ) : '';
 
 		$message = '';
 		if ( is_array( $decoded ) && ! empty( $decoded['message'] ) && is_string( $decoded['message'] ) ) {
 			$message = sanitize_text_field( $decoded['message'] );
 		} elseif ( '' !== $raw_error ) {
 			$message = sanitize_text_field( $raw_error );
-		} elseif ( '' !== trim( (string) $raw_body ) ) {
+		} elseif ( '' !== trim( (string) $raw_body ) && ! is_array( $decoded ) && ! preg_match( '/^\s*[<{\[]/', (string) $raw_body ) ) {
 			$message = sanitize_text_field( substr( trim( (string) $raw_body ), 0, 500 ) );
+		} elseif ( $status >= 500 ) {
+			$message = sprintf(
+				/* translators: %d: HTTP status code. */
+				__( 'No good answer came back this time (HTTP %d). Try again in a few minutes.', 'apiclay' ),
+				$status
+			);
 		}
 
 		if ( 'AUTH_FAILED' === $own_code || ( ! $is_called_api && 401 === $status ) ) {
@@ -2465,20 +2538,20 @@ class ApiClay_Client {
 			);
 		}
 
-		if ( 'RATE_LIMIT_REACHED' === $own_code || 'POLICY_LIMIT_EXCEEDED' === $own_code || ( ! $is_called_api && 429 === $status ) ) {
+		if ( 'RATE_LIMIT_REACHED' === $own_code || ( 429 === $status && ( 'POLICY_LIMIT_EXCEEDED' === $own_code || ! $is_called_api ) ) ) {
 			$err_msg = '' !== $message ? $message : __( 'ApiClay rate limit reached. Please retry shortly.', 'apiclay' );
 			return new WP_Error(
 				'apiclay_rate_limited',
 				$err_msg,
 				array(
-					'status'       => 429,
+					'status'       => $status,
 					'gateway_code' => '' !== $own_code ? $own_code : 'RATE_LIMIT_REACHED',
 					'source'       => 'apiclay',
 				)
 			);
 		}
 
-		if ( $is_called_api && in_array( $status, array( 401, 402, 403, 429 ), true ) && '' === $own_code ) {
+		if ( $is_called_api && in_array( $status, array( 401, 402, 403, 429 ), true ) && ! $is_own_apiclay_code ) {
 			$detail  = '' !== $message ? ': ' . $message : '';
 			$err_msg = sprintf(
 				/* translators: 1: HTTP status code, 2: optional detail returned by the called API. */
@@ -2511,7 +2584,7 @@ class ApiClay_Client {
 			array(
 				'status'       => $status,
 				'gateway_code' => $code,
-				'source'       => '' !== $own_code || ! $is_called_api ? 'apiclay' : 'upstream',
+				'source'       => ( $is_own_apiclay_code || ! $is_called_api ) ? 'apiclay' : 'upstream',
 			)
 		);
 	}

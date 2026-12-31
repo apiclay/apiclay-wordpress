@@ -426,7 +426,13 @@ class ApiClay_Publisher {
 			if ( is_wp_error( $result ) ) {
 				$this->publish_error = $result->get_error_message();
 			} else {
-				$this->publish_result = $result;
+				$this->publish_result = array(
+					'route_count'    => $result['route_count'],
+					'listing_status' => $result['listing_status'],
+					'is_active'      => $result['is_active'],
+					'data'           => is_array( $result['data'] ) ? array_intersect_key( $result['data'], array_flip( array( 'username', 'warnings' ) ) ) : array(),
+				);
+				$this->redirect_after_success();
 			}
 			return;
 		}
@@ -456,7 +462,7 @@ class ApiClay_Publisher {
 			$max_per_page = isset( $_POST['apiclay_max_per_page'] ) ? absint( wp_unslash( $_POST['apiclay_max_per_page'] ) ) : 50;
 			$max_per_page = max( 1, min( 100, $max_per_page ) );
 
-			$raw_meta   = isset( $_POST['apiclay_include_meta_keys'] ) ? (string) wp_unslash( $_POST['apiclay_include_meta_keys'] ) : '';
+			$raw_meta   = isset( $_POST['apiclay_include_meta_keys'] ) ? sanitize_textarea_field( wp_unslash( $_POST['apiclay_include_meta_keys'] ) ) : '';
 			$meta_lines = preg_split( '/[\r\n,]+/', $raw_meta );
 			$clean_meta = array();
 			foreach ( $meta_lines as $key ) {
@@ -481,7 +487,32 @@ class ApiClay_Publisher {
 
 			update_option( APICLAY_PUBLISHER_OPTION_KEY, $existing, false );
 			$this->settings_saved = true;
+			$this->redirect_after_success();
 		}
+	}
+
+	/**
+	 * Redirect after a successful form so that reloading the page does not repeat it.
+	 *
+	 * A new Publisher token is shown on this page only and must not be saved in the database,
+	 * so in that case there is no redirect and admin.js keeps a reload from repeating the form.
+	 *
+	 * @return void
+	 */
+	private function redirect_after_success() {
+		if ( '' !== $this->newly_generated_token ) {
+			return;
+		}
+		set_transient(
+			'apiclay_publisher_notice_' . get_current_user_id(),
+			array(
+				'settings_saved' => $this->settings_saved,
+				'publish_result' => $this->publish_result,
+			),
+			60
+		);
+		wp_safe_redirect( admin_url( 'admin.php?page=apiclay-publisher' ) );
+		exit;
 	}
 
 	/**
@@ -868,7 +899,7 @@ class ApiClay_Publisher {
 			return new WP_Error( 'apiclay_empty_drafts', __( 'ApiClay /v1/import returned no route drafts from your OpenAPI specification.', 'apiclay' ) );
 		}
 		if ( ! is_string( $token ) || '' === trim( $token ) ) {
-			return new WP_Error( 'apiclay_missing_publisher_token', __( 'A valid Publisher Bearer token is required to seal private route headers.', 'apiclay' ) );
+			return new WP_Error( 'apiclay_missing_publisher_token', __( 'Enter a valid Publisher token. ApiClay needs it to read your site.', 'apiclay' ) );
 		}
 
 		$routes = array();
@@ -1084,7 +1115,7 @@ class ApiClay_Publisher {
 			return new WP_Error( 'apiclay_invalid_listing_status', __( 'Choose a listing visibility status (e.g. private or public).', 'apiclay' ) );
 		}
 		if ( ! array_key_exists( 'is_active', $input ) || ! is_bool( $input['is_active'] ) ) {
-			return new WP_Error( 'apiclay_invalid_listing_active', __( 'Choose whether to save as draft (is_active=false) or publish immediately (is_active=true).', 'apiclay' ) );
+			return new WP_Error( 'apiclay_invalid_listing_active', __( 'Choose whether to save a draft or publish now.', 'apiclay' ) );
 		}
 
 		$name        = isset( $input['name'] ) ? trim( sanitize_text_field( (string) $input['name'] ) ) : '';
@@ -1157,7 +1188,7 @@ class ApiClay_Publisher {
 		} else {
 			return new WP_Error(
 				'apiclay_missing_publisher_token',
-				__( 'Paste your current Publisher Token or tick "Generate fresh token automatically" so ApiClay can seal the Authorization header privately.', 'apiclay' )
+				__( 'Paste your current Publisher Token or tick "Generate fresh token automatically" so that ApiClay can read your site. Buyers never see it.', 'apiclay' )
 			);
 		}
 
@@ -1236,6 +1267,14 @@ class ApiClay_Publisher {
 			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'apiclay' ) );
 		}
 
+		$notice_key   = 'apiclay_publisher_notice_' . get_current_user_id();
+		$saved_notice = get_transient( $notice_key );
+		if ( is_array( $saved_notice ) ) {
+			$this->settings_saved = $saved_notice['settings_saved'];
+			$this->publish_result = $saved_notice['publish_result'];
+			delete_transient( $notice_key );
+		}
+
 		$settings      = $this->get_settings();
 		$post_types    = $this->get_exportable_post_types();
 		$enabled_types = is_array( $settings['post_types'] ) ? $settings['post_types'] : array();
@@ -1290,7 +1329,7 @@ class ApiClay_Publisher {
 						<?php
 						printf(
 							/* translators: 1: route count, 2: visibility status, 3: draft or live label. */
-							esc_html__( 'Imported %1$d route(s) as a %2$s Custom HTTP API listing (%3$s) with your Bearer token sealed privately.', 'apiclay' ),
+							esc_html__( 'Imported %1$d route(s) as a %2$s API listing (%3$s). Your token is stored privately.', 'apiclay' ),
 							(int) $this->publish_result['route_count'],
 							esc_html( (string) $this->publish_result['listing_status'] ),
 							$this->publish_result['is_active'] ? esc_html__( 'Published / Active', 'apiclay' ) : esc_html__( 'Saved as Draft', 'apiclay' )
@@ -1339,7 +1378,7 @@ class ApiClay_Publisher {
 							<td>
 								<label>
 									<input type="checkbox" name="apiclay_publisher_enabled" value="1" <?php checked( ! empty( $settings['enabled'] ) ); ?> />
-									<?php esc_html_e( 'Expose selected published post types via token-authenticated REST API', 'apiclay' ); ?>
+									<?php esc_html_e( 'Share the post types chosen below as a read-only API, protected by a token', 'apiclay' ); ?>
 								</label>
 							</td>
 						</tr>
@@ -1417,9 +1456,9 @@ class ApiClay_Publisher {
 			</div>
 
 			<div class="apiclay-card">
-				<h2><?php esc_html_e( '3. One-Click Publish to ApiClay Marketplace', 'apiclay' ); ?></h2>
+				<h2><?php esc_html_e( '3. Publish on ApiClay', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Import your generated OpenAPI 3.0.3 schema directly into ApiClay and create a Custom HTTP API listing with your WordPress Publisher Bearer token sealed privately on every route.', 'apiclay' ); ?>
+					<?php esc_html_e( 'Lists the API of this site on ApiClay. Your Publisher token is stored privately, and buyers never see it.', 'apiclay' ); ?>
 				</p>
 				<form method="post" action="">
 					<?php wp_nonce_field( 'apiclay_publisher_publish', 'apiclay_publisher_publish_nonce' ); ?>
@@ -1555,7 +1594,7 @@ class ApiClay_Publisher {
 			<div class="apiclay-card">
 				<h2><?php esc_html_e( '4. Manual Import & Local Verification', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Because /wp-json/apiclay/v1/openapi is protected by your Bearer token, unauthenticated Swagger URL fetchers will receive HTTP 401. Use the 1-Click Publish form above, or fetch the OpenAPI JSON with cURL and paste it into ApiClay Custom HTTP API Import:', 'apiclay' ); ?>
+					<?php esc_html_e( 'The API description needs your token, so ApiClay cannot fetch it by its address. Use the form above, or download it with cURL and paste it into ApiClay:', 'apiclay' ); ?>
 				</p>
 				<ol class="apiclay-steps">
 					<li>

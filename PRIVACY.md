@@ -1,40 +1,40 @@
-# Privacy Notice for ApiClay WordPress Plugin
+# Privacy
 
-Maintained by **ApiClay Team** ([https://apiclay.com](https://apiclay.com)).
-Privacy and support contact: [hello@apiclay.com](mailto:hello@apiclay.com) | [https://apiclay.com/privacy](https://apiclay.com/privacy) | [https://apiclay.com/contact](https://apiclay.com/contact)
+This page explains what the ApiClay plugin for WordPress sends, what it stores, and how to remove it. ApiClay Team maintains the plugin. For questions, write to [hello@apiclay.com](mailto:hello@apiclay.com) or use the [contact page](https://apiclay.com/contact).
 
-## Overview
+## What is sent to ApiClay
 
-This plugin connects your WordPress and WooCommerce site to ApiClay services (`https://api.apiclay.com` and `https://apiclay.com`) to execute configured REST API calls, extract public webpages, check live account balance and proxy pricing, manage Client Apps, Monitors, and Websets over MCP, and optionally publish selected WordPress content through a token-authenticated REST API.
+The plugin talks to `https://api.apiclay.com`. It sends data when an administrator uses a tool, when a page with a shortcode, block or widget is shown, and when a WooCommerce hook that you turned on runs.
 
-## Data Sent to ApiClay and Upstream API Providers
+| When | What is sent |
+|---|---|
+| An API is called (`/v1/api/`) | The route, its inputs and your API key. ApiClay passes the inputs, but not your key, to the provider of that API. |
+| A web page is read (`/v1/api/apiclay/extract`) | The address of the page, how to read it, your API key, and your own proxy login if you saved one. |
+| Credits or prices are shown (`/v1/account/status`, `/v1/pricing/catalog`) | Your API key. |
+| An administrator searches for APIs, tests the connection, or manages widgets, monitors and bulk jobs (`/v1/catalog/`, `/v1/mcp`) | What was typed or chosen, and your API key. |
+| An administrator publishes the site's own API (`/v1/import`, `/v1/apis`) | A description of the API, the listing details, your API key, and the Publisher token that ApiClay needs to read your site. |
+| A visitor opens a page with a widget (`/v1/client-apps/device`, `/v1/client-apps/swap`, `/v1/api/`) | Your public App ID and the inputs of the widget, sent by the visitor's browser. ApiClay sees the visitor's IP address, as any website does. Your API key is not sent. |
+| A bulk job is started | The chosen product details, such as name, SKU or barcode, and the product number. Customer and order data are not sent. |
+| A monitor is made | The route, its inputs, and the address of your site that receives its messages. |
 
-All outbound requests occur only when triggered by an administrator action, a shortcode or Gutenberg block placed on a page, or an opted-in WooCommerce hook:
+A widget keeps a short-lived pass in the browser's `sessionStorage`. The browser removes it when the tab is closed.
 
-1. **Unified REST Gateway (`https://api.apiclay.com/v1/api/<vendor>/<path>`):** When a server-side `[apiclay]` shortcode, Gutenberg `ApiClay Data` block, or WooCommerce enrichment hook executes (and is not served from WordPress transient cache), your WordPress server sends the configured vendor slug, route path, query parameters or request body, and your server-side `Authorization: Bearer` API key to ApiClay. ApiClay forwards the declared public route inputs to the selected upstream API provider to fulfill the request and never forwards your ApiClay API key upstream.
-2. **URL Extraction (`https://api.apiclay.com/v1/api/apiclay/extract`):** When using `[apiclay_extract]`, the Gutenberg block in extract mode, or **ApiClay > URL Importer**, your WordPress server sends the target public URL, extraction control headers (`X-ApiClay-Html`, `X-ApiClay-Render`, optional `X-ApiClay-Html-Selector`, and required `X-Proxy-Config`), and your server-side API key to ApiClay. Localhost and private IP targets are blocked before requests are sent.
-3. **ApiClay `/v1/` REST API (`https://api.apiclay.com/v1/account/status`, `/v1/pricing/catalog`, `/v1/import`, `/v1/apis`, `/v1/catalog/*`):** When an administrator with `manage_options` capability refreshes account balance, loads live proxy pricing, searches catalog routes, or submits the 1-click **Import & Publish to ApiClay** form in **ApiClay > Publisher Bridge**, your WordPress server sends authenticated `Authorization: Bearer` requests to ApiClay. For 1-click publishing, WordPress sends your generated OpenAPI 3.0.3 JSON to `/v1/import` and creates a Custom HTTP API listing via `/v1/apis` with your WordPress Publisher Bearer token stored as a private header on ApiClay.
-4. **Hosted MCP Server (`https://api.apiclay.com/v1/mcp`):** When an administrator with `manage_options` capability clicks **Test Connection** or invokes any of the 18 hosted ApiClay MCP tools (`apiclay_search_apis`, `apiclay_describe_api`, `apiclay_call_api`, `apiclay_extract_url`, `apiclay_client_apps_list`, `apiclay_client_app_create`, `apiclay_client_app_add`, `apiclay_client_app_update`, `apiclay_client_app_call`, `apiclay_monitor_list`, `apiclay_monitor_create`, `apiclay_monitor_update`, `apiclay_monitor_delete`, `apiclay_webset_create`, `apiclay_webset_status`, `apiclay_webset_results`, `apiclay_import_spec`, and `apiclay_api_create`), your WordPress server sends authenticated JSON-RPC 2.0 requests using your server-side API key. For billed route or extraction tools, the inputs you provide are forwarded through ApiClay to the chosen upstream API provider or target webpage.
-5. **Browser-Safe Client Apps (`https://api.apiclay.com/v1/client-apps/device`, `/v1/client-apps/swap`, `/v1/api/<route>`):** When a visitor loads a page containing `[apiclay_widget]` or a Client App block, the visitor's browser loads the bundled local `@apiclay/web` script (`assets/js/vendor/apiclay-web.js`, zero external CDN), sends your public Client App ID (`app_*`) to ApiClay to receive an anonymous device pass stored in browser `sessionStorage`, and calls only the vendor routes allowed by that Client App's permission group.
+**Orders:** nothing is sent unless a developer turns it on with a filter. Then the order number, currency, total, billing country and number of items are sent. The developer can change this list.
 
-## Credential and Token Handling
+**Publisher Bridge:** off by default. When it is on, anyone with your token can read the published posts of the types you chose. Posts with a password and fields that start with `_` are never included.
 
-- **Server-side Bearer API keys:** This WordPress plugin authenticates server-side requests exclusively using your buyer API key (`apiclay_*`) created at [https://apiclay.com/dashboard/keys](https://apiclay.com/dashboard/keys). It does not run an OAuth 2.1 flow inside WordPress (ApiClay's OAuth 2.1 server is used separately by compatible MCP AI assistants). Your API key is stored only in WordPress server-side options (`apiclay_settings`), is never echoed back into admin HTML inputs, and is never passed into frontend HTML or JavaScript.
-- **Public Client App IDs:** Browser widgets accept only public `app_*` IDs and reject `apiclay_*` secret keys and `apiclay/*` platform routes before any network request is made.
-- **Own-proxy credentials:** If you choose to route webpage extraction through your own proxy in **ApiClay > Settings**, your proxy host and port, username, and password are stored server-side in WordPress options (`apiclay_settings`), never echoed back into password inputs or frontend JavaScript, cleared automatically if you switch to a different proxy host without supplying a new password, and transmitted only over HTTPS to ApiClay when an extraction request executes.
-- **Publisher Bridge tokens:** When you enable **ApiClay > Publisher Bridge**, WordPress stores only the SHA-256 hash of your publisher token and verifies incoming `Authorization: Bearer` or `X-ApiClay-Publisher-Token` headers in constant time via `hash_equals()`. Tokens passed in URL query strings are rejected. If you use 1-click **Import & Publish to ApiClay**, the plaintext token is sent server-side over HTTPS directly into your ApiClay listing's private header configuration while WordPress continues storing only the SHA-256 hash.
+## What is stored in WordPress
 
-## WordPress Content and WooCommerce Data Minimization
+- Your API key and your own proxy login, in the WordPress database. They are not sent to visitors. After you save them, only a few characters of the API key are shown, and the proxy password is not shown.
+- A hash of the Publisher token, not the token itself.
+- Saved widgets, monitors, bulk jobs, and the old prices needed for undo.
+- Answers of APIs, in the WordPress cache for the time you set.
+- Details that you save on posts, products and orders.
 
-- **Publisher Bridge (`/wp-json/apiclay/v1/export/<post_type>`):** Disabled by default. When enabled, it exports only administrator-selected post types with `post_status = 'publish'` and no post password, responds with `Cache-Control: private, no-store`, and blocks all private meta keys starting with `_` (preventing accidental exposure of WooCommerce billing, customer, or payment metadata).
-- **WooCommerce hooks:** Inactive unless WooCommerce is installed. Order enrichment is disabled by default and sends only minimal non-PII fields (`order_id`, `currency`, `total`, `billing_country`, `item_count`) unless explicitly customized by the site owner via WordPress filters.
-- **Caching:** Successful `GET` and `HEAD` responses are cached locally in WordPress transients for the configured TTL to minimize external requests and protect credits.
+The plugin signs in to ApiClay with your API key only. It does not run an OAuth 2.1 flow inside WordPress.
 
-## Data Retention and Removal
+## How to remove it
 
-- **Inside WordPress:** Uninstalling the plugin runs `uninstall.php`, which deletes `apiclay_settings`, `apiclay_publisher_settings`, `apiclay_cache_version`, and all `_transient_apiclay_*` records across single-site and multisite installations.
-- **On ApiClay:** Request logs, Client App telemetry, and account records processed by ApiClay are governed by the ApiClay Privacy Policy ([https://apiclay.com/privacy](https://apiclay.com/privacy)) and Terms of Service ([https://apiclay.com/terms](https://apiclay.com/terms)). You can revoke API keys or pause Client Apps immediately in your ApiClay dashboard.
+Deactivating the plugin pauses the monitors made on this site. Deleting it removes its settings, widgets, monitor and job lists, and cached answers, on every site of a multisite network. Posts and products stay, with the details that were saved on them.
 
-## Contact
-
-For privacy inquiries, data deletion requests, or security reports, contact **ApiClay Team** at [hello@apiclay.com](mailto:hello@apiclay.com) or visit [https://apiclay.com/contact](https://apiclay.com/contact).
+ApiClay keeps its own records, such as request logs, under its [Privacy Policy](https://apiclay.com/privacy) and [Terms](https://apiclay.com/terms). You can revoke your API key in the [dashboard](https://apiclay.com/dashboard/keys) at any time. To ask for deletion of your data, write to [hello@apiclay.com](mailto:hello@apiclay.com).

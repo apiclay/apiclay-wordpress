@@ -536,6 +536,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_search() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$args = array(
@@ -543,7 +544,7 @@ class ApiClay_Settings {
 			'category'        => isset( $_POST['category'] ) ? sanitize_text_field( wp_unslash( $_POST['category'] ) ) : '',
 			'datasource_type' => isset( $_POST['datasource_type'] ) ? sanitize_text_field( wp_unslash( $_POST['datasource_type'] ) ) : '',
 		);
-		if ( isset( $_POST['limit'] ) && '' !== trim( (string) wp_unslash( $_POST['limit'] ) ) ) {
+		if ( isset( $_POST['limit'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['limit'] ) ) ) {
 			$args['limit'] = sanitize_text_field( wp_unslash( $_POST['limit'] ) );
 		} else {
 			$args['limit'] = 10;
@@ -558,6 +559,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_describe() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$vendor = isset( $_POST['vendor'] ) ? sanitize_text_field( wp_unslash( $_POST['vendor'] ) ) : '';
@@ -570,6 +572,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_client_apps_list() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$args = array();
@@ -591,6 +594,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_client_app_create() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$name        = isset( $_POST['name'] ) ? sanitize_text_field( wp_unslash( $_POST['name'] ) ) : '';
@@ -651,6 +655,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_client_app_add() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$app_id      = isset( $_POST['app_id'] ) ? sanitize_text_field( wp_unslash( $_POST['app_id'] ) ) : '';
@@ -679,16 +684,17 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_client_app_update() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$app_id = isset( $_POST['app_id'] ) ? sanitize_text_field( wp_unslash( $_POST['app_id'] ) ) : '';
 		$args   = array();
 
-		if ( isset( $_POST['paused'] ) && '' !== trim( (string) wp_unslash( $_POST['paused'] ) ) ) {
+		if ( isset( $_POST['paused'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['paused'] ) ) ) {
 			$paused_raw     = strtolower( trim( sanitize_text_field( wp_unslash( $_POST['paused'] ) ) ) );
 			$args['paused'] = in_array( $paused_raw, array( '1', 'true', 'yes' ), true );
 		}
-		if ( isset( $_POST['remove_routes'] ) && '' !== trim( (string) wp_unslash( $_POST['remove_routes'] ) ) ) {
+		if ( isset( $_POST['remove_routes'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['remove_routes'] ) ) ) {
 			$routes = ApiClay_MCP::parse_routes_text( sanitize_textarea_field( wp_unslash( $_POST['remove_routes'] ) ) );
 			if ( is_wp_error( $routes ) ) {
 				$this->send_mcp_json_result( $routes );
@@ -696,13 +702,13 @@ class ApiClay_Settings {
 			}
 			$args['remove_routes'] = $routes;
 		}
-		if ( isset( $_POST['remove_web_origins'] ) && '' !== trim( (string) wp_unslash( $_POST['remove_web_origins'] ) ) ) {
+		if ( isset( $_POST['remove_web_origins'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['remove_web_origins'] ) ) ) {
 			$args['remove_web_origins'] = sanitize_textarea_field( wp_unslash( $_POST['remove_web_origins'] ) );
 		}
-		if ( isset( $_POST['local_calls_per_hour'] ) && '' !== trim( (string) wp_unslash( $_POST['local_calls_per_hour'] ) ) ) {
+		if ( isset( $_POST['local_calls_per_hour'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['local_calls_per_hour'] ) ) ) {
 			$args['local_calls_per_hour'] = sanitize_text_field( wp_unslash( $_POST['local_calls_per_hour'] ) );
 		}
-		if ( isset( $_POST['spend_alert_credits_per_day'] ) && '' !== trim( (string) wp_unslash( $_POST['spend_alert_credits_per_day'] ) ) ) {
+		if ( isset( $_POST['spend_alert_credits_per_day'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['spend_alert_credits_per_day'] ) ) ) {
 			$args['spend_alert_credits_per_day'] = sanitize_text_field( wp_unslash( $_POST['spend_alert_credits_per_day'] ) );
 		}
 
@@ -715,6 +721,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_call() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$vendor = isset( $_POST['vendor'] ) ? sanitize_text_field( wp_unslash( $_POST['vendor'] ) ) : '';
@@ -768,6 +775,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_client_app_call() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$app_id = isset( $_POST['app_id'] ) ? sanitize_text_field( wp_unslash( $_POST['app_id'] ) ) : '';
@@ -809,16 +817,17 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_account_status() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$args = array();
-		if ( isset( $_POST['tz'] ) && '' !== trim( (string) wp_unslash( $_POST['tz'] ) ) ) {
+		if ( isset( $_POST['tz'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['tz'] ) ) ) {
 			$args['tz'] = sanitize_text_field( wp_unslash( $_POST['tz'] ) );
 		}
-		if ( isset( $_POST['days'] ) && '' !== trim( (string) wp_unslash( $_POST['days'] ) ) ) {
+		if ( isset( $_POST['days'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['days'] ) ) ) {
 			$args['days'] = sanitize_text_field( wp_unslash( $_POST['days'] ) );
 		}
-		if ( isset( $_POST['start_date'] ) && '' !== trim( (string) wp_unslash( $_POST['start_date'] ) ) ) {
+		if ( isset( $_POST['start_date'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['start_date'] ) ) ) {
 			$args['start_date'] = sanitize_text_field( wp_unslash( $_POST['start_date'] ) );
 		}
 		if ( ! empty( $_POST['include_analytics'] ) ) {
@@ -839,10 +848,11 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_pricing_catalog() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 
 		$args = array( 'cache_ttl' => 0 );
-		if ( isset( $_POST['country'] ) && '' !== trim( (string) wp_unslash( $_POST['country'] ) ) ) {
+		if ( isset( $_POST['country'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['country'] ) ) ) {
 			$args['country'] = sanitize_text_field( wp_unslash( $_POST['country'] ) );
 		}
 
@@ -890,6 +900,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_monitor_list() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$monitor_id = isset( $_POST['monitor_id'] ) ? sanitize_text_field( wp_unslash( $_POST['monitor_id'] ) ) : '';
 		$this->send_mcp_json_result( $this->mcp->monitor_list( $monitor_id ) );
@@ -901,6 +912,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_monitor_create() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$payload = $this->read_post_json_object( 'payload' );
 		if ( null === $payload ) {
@@ -915,6 +927,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_monitor_update() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$payload = $this->read_post_json_object( 'payload' );
 		if ( null === $payload ) {
@@ -930,6 +943,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_monitor_delete() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$monitor_id = isset( $_POST['monitor_id'] ) ? sanitize_text_field( wp_unslash( $_POST['monitor_id'] ) ) : '';
 		$this->send_mcp_json_result( $this->mcp->monitor_delete( $monitor_id ) );
@@ -941,6 +955,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_webset_create() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$payload = $this->read_post_json_object( 'payload' );
 		if ( null === $payload ) {
@@ -955,6 +970,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_webset_status() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$webset_id = isset( $_POST['webset_id'] ) ? sanitize_text_field( wp_unslash( $_POST['webset_id'] ) ) : '';
 		$this->send_mcp_json_result( $this->mcp->webset_status( $webset_id ) );
@@ -966,16 +982,17 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_webset_results() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$webset_id = isset( $_POST['webset_id'] ) ? sanitize_text_field( wp_unslash( $_POST['webset_id'] ) ) : '';
 		$args      = array();
-		if ( isset( $_POST['offset'] ) && '' !== trim( (string) wp_unslash( $_POST['offset'] ) ) ) {
+		if ( isset( $_POST['offset'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['offset'] ) ) ) {
 			$args['offset'] = sanitize_text_field( wp_unslash( $_POST['offset'] ) );
 		}
-		if ( isset( $_POST['limit'] ) && '' !== trim( (string) wp_unslash( $_POST['limit'] ) ) ) {
+		if ( isset( $_POST['limit'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['limit'] ) ) ) {
 			$args['limit'] = sanitize_text_field( wp_unslash( $_POST['limit'] ) );
 		}
-		if ( isset( $_POST['export'] ) && '' !== trim( (string) wp_unslash( $_POST['export'] ) ) ) {
+		if ( isset( $_POST['export'] ) && '' !== sanitize_text_field( wp_unslash( $_POST['export'] ) ) ) {
 			$args['export'] = sanitize_text_field( wp_unslash( $_POST['export'] ) );
 		}
 		$this->send_mcp_json_result( $this->mcp->webset_results( $webset_id, $args ) );
@@ -987,6 +1004,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_extract_url() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$payload = $this->read_post_json_object( 'payload' );
 		if ( null === $payload ) {
@@ -1001,6 +1019,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_import_spec() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		// Raw OpenAPI/Postman/cURL/HAR specification text forwarded verbatim to apiclay_import_spec.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
@@ -1015,6 +1034,7 @@ class ApiClay_Settings {
 	 * @return void
 	 */
 	public function ajax_mcp_api_create() {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		$this->verify_admin_mcp_request();
 		$payload = $this->read_post_json_object( 'payload' );
 		if ( null === $payload ) {
@@ -1049,12 +1069,13 @@ class ApiClay_Settings {
 		$is_custom_proxy = ( 'custom' === $current_proxy_mode );
 		?>
 		<div class="wrap apiclay-admin-wrap">
+			<?php ApiClay_Tools::render_start(); ?>
 			<h1><?php esc_html_e( 'ApiClay Settings', 'apiclay' ); ?></h1>
 			<p class="description">
 				<?php
 				printf(
 					/* translators: %s: link to ApiClay dashboard. */
-					esc_html__( 'Connect your WordPress site to the ApiClay unified REST gateway (%s). Server-side API keys stay strictly on your server; browser widgets only ever use a public Client App ID.', 'apiclay' ),
+					esc_html__( 'Connect your site to ApiClay (%s). Your API key stays on your server. Widgets use a public App ID.', 'apiclay' ),
 					'<code>https://api.apiclay.com</code>'
 				);
 				?>
@@ -1206,6 +1227,11 @@ class ApiClay_Settings {
 								<p class="description">
 									<?php esc_html_e( 'Optional. One vendor/path pattern per line (supports trailing * wildcards). Leave blank to allow any sanitized gateway route.', 'apiclay' ); ?>
 								</p>
+								<?php if ( '' === trim( (string) $settings['allowed_routes'] ) ) : ?>
+									<p class="description">
+										<strong><?php esc_html_e( 'This list is empty: everyone who can write posts on this site can put any ApiClay API on a page and use your credits. List the routes you use to prevent that.', 'apiclay' ); ?></strong>
+									</p>
+								<?php endif; ?>
 							</td>
 						</tr>
 					</table>
@@ -1268,7 +1294,7 @@ class ApiClay_Settings {
 									class="regular-text"
 								/>
 								<p class="description">
-									<?php esc_html_e( 'Maximum wire bytes billed per webpage extraction call (default: 2097152 = 2 MB).', 'apiclay' ); ?>
+									<?php esc_html_e( 'The most data, in bytes, that reading one web page may use (2097152 is 2 MB).', 'apiclay' ); ?>
 								</p>
 							</td>
 						</tr>
@@ -1382,9 +1408,9 @@ class ApiClay_Settings {
 			</div>
 
 			<div class="apiclay-card" id="apiclay-mcp-studio">
-				<h2><?php esc_html_e( 'API Discovery, 1-Click Client Apps & MCP Studio', 'apiclay' ); ?></h2>
+				<h2><?php esc_html_e( 'Find and test APIs, and make Client Apps', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Search the ApiClay catalog, inspect routes and pricing, provision domain-locked Web Client Apps, test API calls, and view Monitors and Websets directly inside WordPress.', 'apiclay' ); ?>
+					<?php esc_html_e( 'Search for APIs, see their routes and prices, make a Client App for this website, test a call, and see your monitors and bulk jobs.', 'apiclay' ); ?>
 				</p>
 
 				<div class="apiclay-mcp-section">
@@ -1402,7 +1428,7 @@ class ApiClay_Settings {
 				</div>
 
 				<div class="apiclay-mcp-section">
-					<h3><?php esc_html_e( '2. 1-Click Provision Web Client App (0 credits)', 'apiclay' ); ?></h3>
+					<h3><?php esc_html_e( '2. Make a Client App for this website (free)', 'apiclay' ); ?></h3>
 					<table class="form-table" role="presentation">
 						<tr>
 							<th scope="row"><label for="apiclay-mcp-app-name"><?php esc_html_e( 'App Name', 'apiclay' ); ?></label></th>
@@ -1535,6 +1561,7 @@ class ApiClay_Settings {
 					<div id="apiclay-mcp-automation-output" class="apiclay-mcp-results"></div>
 				</div>
 			</div>
+			<?php ApiClay_Tools::render_end(); ?>
 		</div>
 		<?php
 	}

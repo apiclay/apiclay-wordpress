@@ -125,6 +125,7 @@ class ApiClay_Shortcodes {
 				'query'     => (string) $atts['query'],
 				'body'      => $request_body,
 				'cache_ttl' => $cache_ttl,
+				'page_view' => true,
 			)
 		);
 
@@ -182,6 +183,7 @@ class ApiClay_Shortcodes {
 				'render'    => (string) $atts['render'],
 				'selector'  => (string) $atts['selector'],
 				'cache_ttl' => $cache_ttl,
+				'page_view' => true,
 			)
 		);
 
@@ -220,6 +222,27 @@ class ApiClay_Shortcodes {
 	 * @return string Escaped HTML widget container.
 	 */
 	public function render_widget_shortcode( $atts ) {
+		// A widget saved in ApiClay > Widgets. Attributes written in the shortcode come first.
+		$saved    = null;
+		$saved_id = is_array( $atts ) && isset( $atts['id'] ) ? sanitize_key( (string) $atts['id'] ) : '';
+		if ( '' !== $saved_id ) {
+			$saved = ApiClay_Widgets::get( $saved_id );
+			if ( null === $saved ) {
+				return $this->render_error_output( new WP_Error( 'apiclay_widget_deleted', __( 'This ApiClay widget was deleted. Choose another one in ApiClay > Widgets.', 'apiclay' ) ), '' );
+			}
+			$atts = array_merge(
+				array(
+					'route'    => $saved['route'],
+					'method'   => $saved['method'],
+					'params'   => (string) wp_json_encode( $saved['params'] ),
+					'field'    => $saved['field'],
+					'title'    => $saved['title'],
+					'template' => $saved['mode'],
+					'refresh'  => (string) $saved['refresh'],
+				),
+				$atts
+			);
+		}
 		$atts = shortcode_atts(
 			array(
 				'app_id'   => '',
@@ -273,7 +296,7 @@ class ApiClay_Shortcodes {
 		$encoded_params = empty( $clean_params ) ? '{}' : (string) wp_json_encode( $clean_params );
 
 		$template = sanitize_key( (string) $atts['template'] );
-		if ( ! in_array( $template, array( 'auto', 'text', 'list', 'json' ), true ) ) {
+		if ( ! in_array( $template, array( 'auto', 'text', 'list', 'json', 'kv', 'template' ), true ) ) {
 			$template = 'auto';
 		}
 
@@ -290,7 +313,7 @@ class ApiClay_Shortcodes {
 		$field   = sanitize_text_field( (string) $atts['field'] );
 
 		$html = sprintf(
-			'<div class="%s" data-apiclay-base-url="%s" data-apiclay-app-id="%s" data-apiclay-route="%s" data-apiclay-method="%s" data-apiclay-params="%s" data-apiclay-field="%s" data-apiclay-template="%s" data-apiclay-refresh="%d" data-apiclay-version="%s">',
+			'<div class="%s" data-apiclay-base-url="%s" data-apiclay-app-id="%s" data-apiclay-route="%s" data-apiclay-method="%s" data-apiclay-params="%s" data-apiclay-field="%s" data-apiclay-template="%s" data-apiclay-refresh="%d" data-apiclay-version="%s"%s>',
 			esc_attr( $classes ),
 			esc_attr( $this->client->get_gateway_url() ),
 			esc_attr( $app_id ),
@@ -300,17 +323,34 @@ class ApiClay_Shortcodes {
 			esc_attr( $field ),
 			esc_attr( $template ),
 			$refresh,
-			esc_attr( APICLAY_VERSION )
+			esc_attr( APICLAY_VERSION ),
+			$this->saved_widget_attributes( $saved )
 		);
 
 		if ( '' !== $title ) {
 			$html .= '<h3 class="apiclay-widget-title">' . esc_html( $title ) . '</h3>';
 		}
 
-		$html .= '<div class="apiclay-widget-body" aria-live="polite"><span class="apiclay-widget-loading">' . esc_html__( 'Loading…', 'apiclay' ) . '</span></div>';
+		$html .= '<div class="apiclay-widget-body" aria-live="polite"><span class="apiclay-widget-loading">' . esc_html( $saved && '' !== $saved['loading'] ? $saved['loading'] : __( 'Loading…', 'apiclay' ) ) . '</span></div>';
 		$html .= '</div>';
 
 		return $html;
+	}
+
+	/**
+	 * The owner's own words of a saved widget, as escaped HTML attributes.
+	 *
+	 * @param array|null $saved Saved widget.
+	 * @return string
+	 */
+	private function saved_widget_attributes( $saved ) {
+		$out = '';
+		foreach ( $saved ? array( 'template' => 'text', 'empty' => 'empty', 'error' => 'error' ) : array() as $key => $name ) {
+			if ( '' !== $saved[ $key ] ) {
+				$out .= ' data-apiclay-' . $name . '="' . esc_attr( $saved[ $key ] ) . '"';
+			}
+		}
+		return $out;
 	}
 
 	/**

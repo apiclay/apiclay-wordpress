@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       ApiClay - REST API Connector, Web Extractor & WooCommerce Bridge
+ * Plugin Name:       ApiClay - REST API Connector & Web Extractor for WooCommerce
  * Plugin URI:        https://apiclay.com
- * Description:       WordPress REST API connector, web scraper to Markdown, WooCommerce API enrichment, MCP Client Apps widgets, and CPT Publisher API bridge.
- * Version:           1.0.0
+ * Description:       Show live API data on your pages, turn web pages into drafts, add and update WooCommerce products, and get an email when a price changes.
+ * Version:           1.1.0
  * Requires at least: 6.3
  * Requires PHP:      7.4
  * Author:            ApiClay Team
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'APICLAY_VERSION' ) ) {
-	define( 'APICLAY_VERSION', '1.0.0' );
+	define( 'APICLAY_VERSION', '1.1.0' );
 }
 
 if ( ! defined( 'APICLAY_PLUGIN_FILE' ) ) {
@@ -59,6 +59,13 @@ require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-blocks.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-importer.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-publisher.php';
 require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-woocommerce.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-pricing.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-product-reader.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-content.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-widgets.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-store.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-monitors.php';
+require_once APICLAY_PLUGIN_DIR . 'includes/class-apiclay-tools.php';
 
 /**
  * Main plugin bootstrapper.
@@ -129,6 +136,20 @@ final class ApiClay_Plugin {
 	public $woocommerce = null;
 
 	/**
+	 * Monitors and their message receiver.
+	 *
+	 * @var ApiClay_Monitors
+	 */
+	public $monitors;
+
+	/**
+	 * Tabs of the ApiClay page.
+	 *
+	 * @var ApiClay_Tools
+	 */
+	public $tools;
+
+	/**
 	 * Return singleton instance.
 	 *
 	 * @return ApiClay_Plugin
@@ -151,6 +172,8 @@ final class ApiClay_Plugin {
 		$this->blocks     = new ApiClay_Blocks( $this->client, $this->shortcodes );
 		$this->importer   = new ApiClay_Importer( $this->client );
 		$this->publisher  = new ApiClay_Publisher( $this->client );
+		$this->monitors   = new ApiClay_Monitors( $this->client );
+		$this->tools      = new ApiClay_Tools( $this->client, $this->mcp, $this->importer, $this->monitors );
 
 		add_action( 'plugins_loaded', array( $this, 'init_optional_integrations' ), 20 );
 
@@ -159,6 +182,8 @@ final class ApiClay_Plugin {
 		$this->blocks->register_hooks();
 		$this->importer->register_hooks();
 		$this->publisher->register_hooks();
+		$this->monitors->register_hooks();
+		$this->tools->register_hooks();
 	}
 
 	/**
@@ -193,11 +218,12 @@ final class ApiClay_Plugin {
 	}
 
 	/**
-	 * Deactivation hook: invalidate cached gateway responses cleanly.
+	 * Deactivation hook: pause the monitors, so they use no credits, and clear cached answers.
 	 *
 	 * @return void
 	 */
 	public static function deactivate() {
+		ApiClay_Monitors::pause_all();
 		ApiClay_Client::bump_cache_version();
 	}
 }

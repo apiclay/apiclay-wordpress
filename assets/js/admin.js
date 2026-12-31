@@ -179,6 +179,12 @@
 	document.addEventListener( 'DOMContentLoaded', function () {
 		var i18n = ( window.apiclayAdmin && window.apiclayAdmin.i18n ) || {};
 
+		// The page that shows a new Publisher token once is the answer to a form.
+		// Reloading it must not send the form again and replace the token.
+		if ( document.getElementById( 'apiclay-new-publisher-token' ) ) {
+			window.history.replaceState( null, '', window.location.href );
+		}
+
 		// Dynamic toggle for Settings webpage extraction proxy mode.
 		var extractProxyModeEl = document.getElementById( 'apiclay_extract_proxy_mode' );
 		if ( extractProxyModeEl ) {

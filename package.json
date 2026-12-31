@@ -1,6 +1,6 @@
 {
   "name": "apiclay-wordpress-plugin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Development tooling and tests for the ApiClay WordPress plugin (excluded from WordPress.org release ZIP).",
   "homepage": "https://apiclay.com",
@@ -24,7 +24,7 @@
   "scripts": {
     "sync:sdk": "node scripts/sync-sdk.mjs",
     "check:sdk": "node scripts/sync-sdk.mjs --check",
-    "test": "node --test tests/client-app-widget.test.mjs tests/php-lint-and-verify.mjs"
+    "test": "node --test tests/block-preview.test.mjs tests/client-app-widget.test.mjs tests/php-lint-and-verify.mjs"
   },
   "devDependencies": {
     "@apiclay/web": "^1.0.3"

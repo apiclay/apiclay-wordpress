@@ -1,0 +1,151 @@
+/* The ApiClay page only. Every rule stays inside .apiclay-tools, so the rest of the admin area keeps its look. */
+.apiclay-tools {
+	--ink: #1c2740; --soft: #414c63; --field: #eef3fc; --code: #e2eaf8; --blue: #2460e0; --focus: #0b3aa8;
+	--good: #0a6b4b; --good-soft: #cdf0e0; --bad: #b3261e; --bad-soft: #fbdcd9; --glass: #ffffffc7; --button: #fff;
+	--sky: #cfe1ffd9; --sand: #ffe6b3d9; --mint: #c3eedad9; --clay: #ffd4c0d9; --edge: #ffffffe6; --menu: #fbfdff; --hover: #d8e6ff;
+	--lift: 0 14px 28px -12px #2a4a8a4d, 0 3px 6px #2a4a8a1a;
+	--puff: inset 0 -5px 10px #2a4a8a1c, inset 0 3px 5px #fff;
+	--press: 0 6px 12px -5px #2a4a8a66, 0 1px 2px #2a4a8a33, inset 0 -4px 7px #2a4a8a1f, inset 0 2px 3px #fff;
+	position: relative; isolation: isolate; max-width: 1000px; margin: 12px auto 0; padding: 18px; border-radius: 28px; background: #e6eefb; color: var(--ink); font-size: 14px; line-height: 1.5;
+}
+.apiclay-admin-wrap:has(> .apiclay-tools) { max-width: none; }
+.apiclay-tools *, .apiclay-tools *::before { box-sizing: border-box; }
+.apiclay-tools [hidden] { display: none !important; }
+.apiclay-tools :is(h1, h2, h3, dd) { font-family: ui-rounded, "SF Pro Rounded", -apple-system, "Segoe UI", Roboto, sans-serif; color: inherit; line-height: 1.2; }
+.apiclay-tools h2 { font-size: 18px; font-weight: 750; margin: 0 0 10px; }
+.apiclay-tools h3 { font-size: 16px; font-weight: 750; margin: 18px 0 8px; }
+.apiclay-tools p { font-size: 14px; margin: 6px 0 14px; max-width: 72ch; }
+.apiclay-tools :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; box-shadow: none; }
+.apiclay-tools .ac-panel:focus-visible { outline: 0; }
+.apiclay-tools .ac-backdrop { position: absolute; inset: 0; z-index: -1; width: 100%; height: min(800px, 100%); border-radius: inherit; }
+.apiclay-tools .b1 { fill: #d3e3fd; } .apiclay-tools .b2 { fill: #fde8c4; } .apiclay-tools .b3 { fill: #cdeedf; }
+
+.apiclay-tools .ac-hero { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding: 24px 26px; border-radius: 28px; color: #fff; background: #2560d3; box-shadow: 0 18px 34px -16px #1f4fae99, inset 0 -6px 14px #0b2f7a40, inset 0 4px 8px #ffffff55; }
+.apiclay-tools .ac-hero h1 { margin: 0; padding: 0; font-size: 28px; font-weight: 800; }
+.apiclay-tools .ac-hero p { margin: 4px 0 0; }
+.apiclay-tools .ac-stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
+.apiclay-tools .ac-stats > div { min-width: 120px; padding: 10px 16px; border-radius: 18px; background: #0a2f7d8c; border: 1px solid #ffffff66; }
+.apiclay-tools .ac-stats dt { font-size: 13px; font-weight: 400; }
+.apiclay-tools .ac-stats dd { margin: 2px 0 0; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+.apiclay-tools .ac-tabs { position: sticky; top: 40px; z-index: 5; display: flex; gap: 4px; margin: 16px 0; padding: 6px; overflow-x: auto; border-radius: 22px; background: #ffffffa6; border: 1px solid var(--edge); -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); box-shadow: var(--lift); }
+.apiclay-tools .ac-tabs button { flex: 1 0 auto; justify-content: center; padding-inline: 12px; background: transparent; box-shadow: none; transition: none; }
+.apiclay-tools .ac-tabs button:hover { background: #ffffffb3; }
+.apiclay-tools .ac-tabs button[aria-selected="true"] { color: #fff; background: var(--blue); box-shadow: inset 0 -4px 8px #0b2f7a66, inset 0 2px 4px #ffffff66; }
+
+.apiclay-tools :is(.ac-card, .ac-fold, .apiclay-card) { margin: 0 0 16px; padding: 22px 24px; border: 1px solid var(--edge); border-radius: 24px; background: var(--glass); box-shadow: var(--lift), var(--puff); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
+.apiclay-tools .ac-card { position: relative; scroll-margin-top: 120px; }
+.apiclay-tools .ac-card:focus-within { z-index: 3; }
+.apiclay-tools .apiclay-card h2 { border: 0; padding: 0; }
+.apiclay-tools .ac-sky { background: var(--sky); } .apiclay-tools .ac-sand { background: var(--sand); }
+.apiclay-tools .ac-mint { background: var(--mint); } .apiclay-tools .ac-clay { background: var(--clay); }
+.apiclay-tools .ac-group { margin: 6px 0 12px; }
+.apiclay-tools .ac-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; margin-bottom: 20px; }
+.apiclay-tools .ac-choice { display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
+.apiclay-tools .ac-choice h3 { margin: 12px 0 0; }
+.apiclay-tools .ac-choice p { flex: 1; }
+.apiclay-tools .ac-badge { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 15px; background: var(--button); box-shadow: var(--lift), var(--puff); }
+
+.apiclay-tools :where(.ac-tabs, .ac-panel:not(#ac-panel-settings), .ac-fields) button { display: inline-flex; align-items: center; gap: 8px; width: fit-content; min-height: 42px; padding: 8px 16px; border: 0; border-radius: 16px; font: inherit; font-weight: 650; line-height: 1.2; color: var(--ink); background-color: var(--button); box-shadow: var(--press); cursor: pointer; transition: transform .15s ease-out; }
+.apiclay-tools .ac-panel button.ac-primary { color: #fff; background-color: var(--blue); box-shadow: 0 8px 14px -6px #1f4fae99, inset 0 -5px 8px #0b2f7a66, inset 0 2px 4px #ffffff66; }
+.apiclay-tools .ac-panel button:not(:disabled):active { transform: scale(.97); }
+.apiclay-tools .ac-panel button:disabled { opacity: .6; cursor: default; }
+.apiclay-tools .ac-panel button.ac-small { min-height: 38px; padding: 6px 12px; font-size: 13px; }
+.apiclay-tools .ac-panel button.ac-chip { min-height: 32px; padding: 4px 10px; font-size: 13px; font-weight: 500; text-align: start; overflow-wrap: anywhere; }
+.apiclay-tools .ac-panel button.ac-danger { color: var(--bad); }
+.apiclay-tools .ac-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; }
+.apiclay-tools .ac-buttons:empty { display: none; }
+
+.apiclay-tools .ac-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; align-items: start; }
+.apiclay-tools .ac-fields > .ac-wide { grid-column: 1 / -1; }
+.apiclay-tools .ac-fields + .ac-buttons, .apiclay-tools .ac-fields + button { margin-top: 16px; }
+.apiclay-tools :is(.ac-list, .ac-results, .ac-save, .ac-field) + button, .apiclay-tools .ac-results > .ac-field { margin-block: 16px; }
+.apiclay-tools .ac-inputs:empty { display: none; }
+.apiclay-tools .ac-field { display: grid; gap: 6px; min-width: 0; }
+.apiclay-tools .ac-field > label, .apiclay-tools .ac-ticks legend { font-weight: 650; padding: 0; }
+.apiclay-tools .ac-hint, .apiclay-tools .ac-muted { color: var(--soft); font-size: 13px; }
+.apiclay-tools .ac-hint:empty { display: none; }
+.apiclay-tools :is(.ac-card, .ac-fields, .ac-picker) :is(input:not([type="checkbox"]), select, textarea) { width: 100%; max-width: none; min-height: 44px; margin: 0; padding: 9px 13px; font: inherit; font-weight: 400; color: var(--ink); background-color: var(--field); border: 1px solid #8593ae; border-radius: 14px; box-shadow: inset 0 3px 6px #2a4a8a24; }
+.apiclay-tools .ac-card select, .apiclay-tools .ac-fields select { padding-inline-end: 30px; }
+.apiclay-tools .ac-card textarea { resize: vertical; }
+.apiclay-tools .ac-card :is(input, textarea)::placeholder { color: #626b7e; }
+.apiclay-tools .ac-check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.apiclay-tools .ac-card input[type="checkbox"] { flex: none; margin: 0; }
+.apiclay-tools .ac-ticks { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 0; padding: 0; border: 0; min-width: 0; }
+
+.apiclay-tools .ac-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; font-weight: 600; max-width: none; overflow-wrap: anywhere; }
+.apiclay-tools .ac-status:empty { display: none; }
+.apiclay-tools .ac-ok, .apiclay-tools .ac-made { color: var(--good); }
+.apiclay-tools .ac-error, .apiclay-tools .ac-warn { color: var(--bad); font-weight: 600; }
+.apiclay-tools .ac-warn:empty { display: none; }
+.apiclay-tools .ac-busy::before, .apiclay-tools button[aria-busy="true"]::before { content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #7f9be0; border-top-color: transparent; animation: ac-turn .8s linear infinite; }
+@keyframes ac-turn { to { transform: rotate(1turn); } }
+
+.apiclay-tools .ac-list { list-style: none; display: grid; gap: 10px; margin: 14px 0 0; padding: 0; }
+.apiclay-tools .ac-list:empty { display: none; }
+.apiclay-tools .ac-list > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin: 0; padding: 14px 16px; border-radius: 18px; background: var(--field); box-shadow: inset 0 2px 5px #2a4a8a1a; }
+.apiclay-tools .ac-list > li > :is(.ac-buttons) { margin: 0; }
+.apiclay-tools .ac-list > li > :is(.ac-status, .ac-job-box) { flex-basis: 100%; margin: 0; }
+.apiclay-tools .ac-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.apiclay-tools .ac-item > :is(.ac-muted, .ac-warn, .ac-made, .ac-status, .ac-wide) { flex-basis: 100%; margin: 0; }
+.apiclay-tools .ac-item > :empty { display: none; }
+.apiclay-tools .ac-list > .ac-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); }
+.apiclay-tools .ac-list > .ac-price-row { grid-template-columns: 24px minmax(0, 1fr) auto 64px 130px; }
+.apiclay-tools .ac-old { color: var(--soft); text-decoration: line-through; font-variant-numeric: tabular-nums; }
+.apiclay-tools .ac-list > .ac-empty { justify-content: center; color: var(--soft); }
+.apiclay-tools code { background: var(--code); padding: 2px 7px; border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
+.apiclay-tools .ac-pill { display: inline-block; padding: 3px 11px; border-radius: 99px; font-size: 13px; font-weight: 700; background: var(--code); }
+.apiclay-tools .ac-good { background: var(--good-soft); color: var(--good); } .apiclay-tools .ac-bad { background: var(--bad-soft); color: var(--bad); }
+.apiclay-tools .ac-post { background: #ffe1ad; color: #6b4100; }
+.apiclay-tools .ac-loading { height: 56px; margin-top: 10px; border-radius: 14px; background: linear-gradient(90deg, #dbe5f8 25%, #eef3fc 50%, #dbe5f8 75%) 0 0 / 200% 100%; animation: ac-shimmer 1.2s linear infinite; }
+.apiclay-tools .ac-list > .ac-loading { width: 100%; margin: 0; }
+@keyframes ac-shimmer { to { background-position: -200% 0; } }
+
+.apiclay-tools .ac-fold { padding: 0; margin-bottom: 12px; border-radius: 18px; }
+.apiclay-tools .ac-card .ac-fold { margin: 12px 0 0; box-shadow: none; background: #e4edfdb3; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.apiclay-tools .ac-fold > summary { min-height: 44px; padding: 11px 18px; font-weight: 650; cursor: pointer; overflow-wrap: anywhere; border-radius: 18px; }
+.apiclay-tools .ac-fold-body { padding: 4px 18px 18px; }
+.apiclay-tools pre { max-height: 320px; overflow: auto; margin: 12px 0; padding: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, monospace; background: var(--field); border-radius: 14px; }
+.apiclay-tools .ac-results:not(:empty) { margin-top: 16px; overflow-x: auto; }
+.apiclay-tools .ac-preview { padding: 14px 18px; border: 1px dashed #6d82a8; border-radius: 16px; background: #fff; color: #1c2740; overflow-wrap: anywhere; }
+.apiclay-tools .ac-preview p { margin: 4px 0; }
+.apiclay-tools .ac-preview ul { list-style: disc; padding-inline-start: 20px; }
+.apiclay-tools :is(.ac-preview, .ac-results) :is(th, td) { padding: 6px 12px 6px 0; text-align: start; vertical-align: top; }
+.apiclay-tools .ac-save { padding: 14px 0; border-bottom: 1px solid #8593ae55; }
+
+.apiclay-tools .ac-picker { position: relative; display: block; }
+.apiclay-tools .ac-picker-menu { position: absolute; z-index: 20; inset: calc(100% + 8px) 0 auto; max-height: 340px; overflow-y: auto; padding: 8px; border-radius: 20px; background: var(--menu); border: 1px solid var(--edge); box-shadow: 0 22px 44px -14px #1d3a7a80; }
+.apiclay-tools .ac-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 8px 12px; }
+.apiclay-tools .ac-picker-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; border-radius: 14px; cursor: pointer; }
+.apiclay-tools .ac-picker-row:is(:hover, [aria-selected="true"]) { background: var(--hover); }
+.apiclay-tools .ac-picker-text { display: grid; min-width: 0; }
+.apiclay-tools .ac-picker-empty { margin: 0; padding: 14px 12px; color: var(--soft); }
+.apiclay-tools .ac-picker-empty.ac-loading { height: auto; color: #1c2740; }
+.apiclay-tools .ac-picker-note:empty { display: none; }
+.apiclay-tools .ac-curl, .apiclay-tools .ac-curl-body { display: grid; gap: 10px; }
+.apiclay-tools .ac-old-form { margin: 12px 0; }
+
+@media (max-width: 782px) {
+	.apiclay-tools { padding: 10px; border-radius: 20px; }
+	.apiclay-tools .ac-tabs { top: 0; }
+	.apiclay-tools .ac-tabs button { flex-direction: column; gap: 3px; min-width: 74px; padding: 7px 8px; font-size: 12px; }
+	.apiclay-tools .ac-fields { grid-template-columns: minmax(0, 1fr); }
+	.apiclay-tools .ac-fields > * { grid-column: 1; }
+	.apiclay-tools :is(.ac-card, .ac-hero, .apiclay-card) { padding: 18px; }
+	.apiclay-tools :is(.ac-card, .ac-fields, .ac-picker) :is(input:not([type="checkbox"]), select, textarea) { font-size: 16px; }
+	.apiclay-tools .ac-stats > div { flex: 1 1 100px; min-width: 0; padding: 10px; }
+	.apiclay-tools .ac-list > .ac-price-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+	.apiclay-tools .ac-price-row > .ac-item { grid-column: 2 / -1; }
+	.apiclay-tools .ac-price-row > .ac-old { grid-column: 2; }
+	.apiclay-tools .ac-price-row > input:last-child { grid-column: 2 / -1; }
+}
+@media (prefers-color-scheme: dark) {
+	/* WordPress itself stays light, so the page stays light with it. */
+	.apiclay-tools { color-scheme: light; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.apiclay-tools *, .apiclay-tools *::before { transition: none !important; animation-duration: 3s !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+	.apiclay-tools :is(.ac-card, .ac-fold, .ac-tabs, .apiclay-card) { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

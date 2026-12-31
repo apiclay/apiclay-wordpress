@@ -3,7 +3,7 @@
  * ApiClay URL-to-Draft Post Importer admin tool.
  *
  * Extracts any public webpage through https://api.apiclay.com/v1/api/apiclay/extract
- * and creates a sanitized WordPress draft post with nonce and edit_posts checks.
+ * and creates a sanitized WordPress draft post with nonce and edit_others_posts checks.
  *
  * @package ApiClay
  */
@@ -51,7 +51,7 @@ class ApiClay_Importer {
 	}
 
 	/**
-	 * Register the URL Importer submenu page under ApiClay (capability: edit_posts).
+	 * Register the URL Importer submenu page under ApiClay (capability: edit_others_posts, Editors and above).
 	 *
 	 * @return void
 	 */
@@ -60,7 +60,7 @@ class ApiClay_Importer {
 			'apiclay',
 			__( 'Extract URL to Draft Post', 'apiclay' ),
 			__( 'URL Importer', 'apiclay' ),
-			'edit_posts',
+			'edit_others_posts',
 			'apiclay-importer',
 			array( $this, 'render_importer_page' )
 		);
@@ -78,7 +78,7 @@ class ApiClay_Importer {
 
 		check_admin_referer( 'apiclay_import_url', 'apiclay_import_nonce' );
 
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can( 'edit_others_posts' ) ) {
 			wp_die( esc_html__( 'You do not have permission to import posts.', 'apiclay' ), 403 );
 		}
 
@@ -102,12 +102,19 @@ class ApiClay_Importer {
 			return;
 		}
 
-		$this->notice = array(
-			'type'    => 'success',
-			'message' => __( 'Draft post created successfully from extracted URL.', 'apiclay' ),
-			'post_id' => $result['post_id'],
-			'title'   => $result['title'],
+		// Redirect so that reloading the page does not import (and pay for) the same URL again.
+		set_transient(
+			'apiclay_import_notice_' . get_current_user_id(),
+			array(
+				'type'    => 'success',
+				'message' => __( 'Draft post created successfully from extracted URL.', 'apiclay' ),
+				'post_id' => $result['post_id'],
+				'title'   => $result['title'],
+			),
+			60
 		);
+		wp_safe_redirect( admin_url( 'admin.php?page=apiclay-importer' ) );
+		exit;
 	}
 
 	/**
@@ -117,7 +124,7 @@ class ApiClay_Importer {
 	 * @return array|WP_Error
 	 */
 	public function import_url_to_draft( $input ) {
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can( 'edit_others_posts' ) ) {
 			return new WP_Error( 'apiclay_forbidden', __( 'You do not have permission to create draft posts.', 'apiclay' ) );
 		}
 
@@ -246,7 +253,7 @@ class ApiClay_Importer {
 			foreach ( $paragraphs as $para ) {
 				$clean_para = trim( $para );
 				if ( '' !== $clean_para ) {
-					$blocks[] = "<!-- wp:paragraph -->\n<p>" . esc_html( $clean_para ) . "</p>\n<!-- /wp:paragraph -->";
+					$blocks[] = "<!-- wp:paragraph -->\n<p>" . self::escape_text( $clean_para ) . "</p>\n<!-- /wp:paragraph -->";
 				}
 			}
 		} else {
@@ -254,7 +261,7 @@ class ApiClay_Importer {
 				$extracted_title = sanitize_text_field( $data['title'] );
 			}
 			$json     = wp_json_encode( $data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-			$blocks[] = "<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>" . esc_html( (string) $json ) . "</code></pre>\n<!-- /wp:code -->";
+			$blocks[] = "<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>" . self::escape_text( (string) $json ) . "</code></pre>\n<!-- /wp:code -->";
 		}
 
 		$attribution_inner = wp_kses_post(
@@ -275,87 +282,243 @@ class ApiClay_Importer {
 	/**
 	 * Convert Markdown text into clean, escaped WordPress Gutenberg blocks.
 	 *
+	 * Supports what ApiClay's Markdown contains: headings, paragraphs, lists (nested items
+	 * are flattened), quotes, code, images, links, bold, italic, and strikethrough.
+	 *
 	 * @param string $markdown        Markdown content.
 	 * @param string $extracted_title Title passed by reference; populated from first H1 if empty.
 	 * @return array List of Gutenberg block HTML strings.
 	 */
 	public static function markdown_to_blocks( $markdown, &$extracted_title ) {
-		$lines     = preg_split( '/\r\n|\r|\n/', (string) $markdown );
-		$blocks    = array();
-		$list_buf  = array();
-		$code_buf  = array();
-		$in_code   = false;
+		$lines       = preg_split( '/\r\n|\r|\n/', (string) $markdown );
+		$blocks      = array();
+		$para_buf    = array();
+		$quote_buf   = array();
+		$list_buf    = array();
+		$list_start  = 0; // 0 for a bullet list, otherwise the first number.
+		$code_buf    = array();
+		$code_fence  = '';
+		$code_indent = 0;
+		$after_blank = true;
 
-		$flush_list = static function () use ( &$list_buf, &$blocks ) {
-			if ( empty( $list_buf ) ) {
-				return;
+		$flush = static function () use ( &$para_buf, &$quote_buf, &$list_buf, &$list_start, &$blocks ) {
+			if ( ! empty( $para_buf ) ) {
+				$blocks[] = self::paragraph_block( implode( "\n", $para_buf ) );
+				$para_buf = array();
 			}
-			$items = '';
-			foreach ( $list_buf as $item ) {
-				$items .= '<li>' . esc_html( $item ) . '</li>';
+			if ( ! empty( $quote_buf ) ) {
+				$no_title  = '-'; // A heading inside a quote is never the post title.
+				$inner     = implode( "\n\n", self::markdown_to_blocks( implode( "\n", $quote_buf ), $no_title ) );
+				$quote_buf = array();
+				if ( '' !== $inner ) {
+					$blocks[] = "<!-- wp:quote -->\n<blockquote class=\"wp-block-quote\">" . $inner . "</blockquote>\n<!-- /wp:quote -->";
+				}
 			}
-			$blocks[] = "<!-- wp:list -->\n<ul>" . $items . "</ul>\n<!-- /wp:list -->";
-			$list_buf = array();
+			if ( ! empty( $list_buf ) ) {
+				$items = array();
+				foreach ( $list_buf as $item ) {
+					$items[] = "<!-- wp:list-item -->\n<li>" . self::inline_html( $item ) . "</li>\n<!-- /wp:list-item -->";
+				}
+				$open = '<!-- wp:list -->' . "\n" . '<ul class="wp-block-list">';
+				if ( 1 === $list_start ) {
+					$open = '<!-- wp:list {"ordered":true} -->' . "\n" . '<ol class="wp-block-list">';
+				} elseif ( $list_start > 1 ) {
+					$open = sprintf( '<!-- wp:list {"ordered":true,"start":%1$d} -->' . "\n" . '<ol start="%1$d" class="wp-block-list">', $list_start );
+				}
+				$blocks[] = $open . implode( "\n\n", $items ) . ( $list_start ? '</ol>' : '</ul>' ) . "\n<!-- /wp:list -->";
+				$list_buf = array();
+			}
 		};
 
 		foreach ( $lines as $line ) {
-			$trimmed = trim( $line );
+			$trimmed     = trim( $line );
+			$indent      = strlen( $line ) - strlen( ltrim( $line ) );
+			$was_gap     = $after_blank;
+			$after_blank = ( '' === $trimmed );
 
-			if ( 0 === strpos( $trimmed, '```' ) ) {
-				$flush_list();
-				if ( $in_code ) {
-					$blocks[] = "<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>" . esc_html( implode( "\n", $code_buf ) ) . "</code></pre>\n<!-- /wp:code -->";
-					$code_buf = array();
-					$in_code  = false;
+			if ( '' !== $code_fence ) {
+				if ( preg_match( '/^`{3,}$/', $trimmed ) && strlen( $trimmed ) >= strlen( $code_fence ) ) {
+					$blocks[]   = self::code_block( $code_buf );
+					$code_buf   = array();
+					$code_fence = '';
 				} else {
-					$in_code = true;
+					// Code inside a list item carries the item's indentation.
+					$code_buf[] = substr( $line, min( $indent, $code_indent ) );
 				}
 				continue;
 			}
 
-			if ( $in_code ) {
-				$code_buf[] = $line;
+			if ( '' !== $trimmed && '>' === $trimmed[0] ) {
+				if ( empty( $quote_buf ) ) {
+					$flush();
+				}
+				$quoted = substr( $trimmed, 1 );
+				if ( '' !== $quoted && ' ' === $quoted[0] ) {
+					$quoted = substr( $quoted, 1 );
+				}
+				if ( 0 === strpos( ltrim( $quoted ), '>' ) ) {
+					$quoted = ltrim( $quoted, "> \t\n\r\0\x0B" ); // Quotes inside quotes become one quote.
+				}
+				$quote_buf[] = $quoted;
+				continue;
+			}
+			if ( ! empty( $quote_buf ) ) {
+				$flush();
+			}
+
+			if ( preg_match( '/^(`{3,})[^`]*$/', $trimmed, $m ) ) {
+				$flush();
+				$code_fence  = $m[1];
+				$code_indent = $indent;
 				continue;
 			}
 
 			if ( '' === $trimmed ) {
-				$flush_list();
+				if ( ! empty( $para_buf ) ) {
+					$flush();
+				}
 				continue;
 			}
 
 			if ( preg_match( '/^(#{1,6})\s+(.+)$/', $trimmed, $m ) ) {
-				$flush_list();
-				$level = min( 6, max( 1, strlen( $m[1] ) ) );
-				$text  = trim( $m[2] );
+				$flush();
+				$level = strlen( $m[1] );
+				$html  = self::inline_html( $m[2] );
 				if ( 1 === $level && '' === $extracted_title ) {
-					$extracted_title = sanitize_text_field( $text );
-					continue;
+					$extracted_title = sanitize_text_field( html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES, 'UTF-8' ) );
+					if ( '' !== $extracted_title ) {
+						continue;
+					}
 				}
 				$blocks[] = sprintf(
-					"<!-- wp:heading {\"level\":%d} -->\n<h%d>%s</h%d>\n<!-- /wp:heading -->",
+					"<!-- wp:heading {\"level\":%1\$d} -->\n<h%1\$d class=\"wp-block-heading\">%2\$s</h%1\$d>\n<!-- /wp:heading -->",
 					$level,
-					$level,
-					esc_html( $text ),
-					$level
+					$html
 				);
 				continue;
 			}
 
-			if ( preg_match( '/^[-*+]\s+(.+)$/', $trimmed, $m ) ) {
-				$list_buf[] = trim( $m[1] );
+			if ( '---' === $trimmed ) {
+				$flush();
+				$blocks[] = "<!-- wp:separator -->\n<hr class=\"wp-block-separator has-alpha-channel-opacity\"/>\n<!-- /wp:separator -->";
 				continue;
 			}
 
-			$flush_list();
-			$blocks[] = "<!-- wp:paragraph -->\n<p>" . esc_html( $trimmed ) . "</p>\n<!-- /wp:paragraph -->";
+			$in_list = ! empty( $list_buf );
+			if ( preg_match( '/^(?:[-*+]|(\d{1,9})[.)])\s+(.+)$/', $trimmed, $m ) ) {
+				$number = '' === $m[1] ? 0 : max( 1, (int) $m[1] );
+				$nested = $in_list && $indent > 0;
+				if ( ! $nested && ( ! $in_list || $was_gap || (bool) $number !== (bool) $list_start ) ) {
+					$flush();
+					$list_start = $number;
+				}
+				$list_buf[] = $m[2];
+				continue;
+			}
+
+			// More text of the current list item.
+			if ( $in_list && ( $indent > 0 || ! $was_gap ) ) {
+				$list_buf[ count( $list_buf ) - 1 ] .= "\n" . $trimmed;
+				continue;
+			}
+
+			if ( $in_list ) {
+				$flush();
+			}
+			$para_buf[] = $trimmed;
 		}
 
-		$flush_list();
-		if ( $in_code && ! empty( $code_buf ) ) {
-			$blocks[] = "<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>" . esc_html( implode( "\n", $code_buf ) ) . "</code></pre>\n<!-- /wp:code -->";
+		$flush();
+		if ( ! empty( $code_buf ) ) {
+			$blocks[] = self::code_block( $code_buf );
 		}
 
 		return $blocks;
+	}
+
+	/**
+	 * Build an image block when the text is only an image (or a linked image), else a paragraph block.
+	 *
+	 * @param string $text Markdown text.
+	 * @return string
+	 */
+	private static function paragraph_block( $text ) {
+		$html = self::inline_html( $text );
+		if ( preg_match( '#^(?:<img [^>]*>|<a [^>]*><img [^>]*></a>)$#', $html ) ) {
+			$attrs = '<a' === substr( $html, 0, 2 ) ? ' {"linkDestination":"custom"}' : '';
+			return '<!-- wp:image' . $attrs . " -->\n<figure class=\"wp-block-image\">" . $html . "</figure>\n<!-- /wp:image -->";
+		}
+		return "<!-- wp:paragraph -->\n<p>" . $html . "</p>\n<!-- /wp:paragraph -->";
+	}
+
+	/**
+	 * Build a code block.
+	 *
+	 * @param array $code_lines Code lines.
+	 * @return string
+	 */
+	private static function code_block( $code_lines ) {
+		return "<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>" . self::escape_text( implode( "\n", $code_lines ) ) . "</code></pre>\n<!-- /wp:code -->";
+	}
+
+	/**
+	 * Escape text from an outside page. The "[" is encoded too, so that a shortcode
+	 * written on that page is shown as text and never runs on this site.
+	 *
+	 * @param string $text Plain text.
+	 * @return string
+	 */
+	private static function escape_text( $text ) {
+		return str_replace( '[', '&#91;', esc_html( $text ) );
+	}
+
+	/**
+	 * Convert inline Markdown to escaped HTML. Everything that is not recognised is kept as text.
+	 *
+	 * @param string $text Markdown text of one block.
+	 * @return string
+	 */
+	private static function inline_html( $text ) {
+		// Groups: 1-2 code, 3-4 link or image, 5-6 bold and strikethrough, 7 italic.
+		$pattern = '/(?<!`)(`++)(.+?)(?<!`)\1(?!`)'
+			. '|!?\[((?:[^\[\]]++|\[[^\[\]]*+\])*+)\]\(((?:[^\s()]++|\([^\s()]*+\))*+)\)'
+			. '|(\*\*\*|\*\*|~~)(?=\S)(.+?)\5'
+			. '|(?<![A-Za-z0-9*])\*(?=[^\s*])([^*]++)\*(?!\*)/s';
+
+		$html = '';
+		$pos  = 0;
+		if ( preg_match_all( $pattern, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $matches as $m ) {
+				list( $whole, $at ) = $m[0];
+				$html .= self::escape_text( substr( $text, $pos, $at - $pos ) );
+				$pos   = $at + strlen( $whole );
+
+				if ( '`' === $whole[0] ) {
+					$html .= '<code>' . self::escape_text( $m[2][0] ) . '</code>';
+				} elseif ( '!' === $whole[0] ) {
+					$src   = esc_url( $m[4][0], array( 'http', 'https' ) );
+					$html .= '' === $src
+						? self::escape_text( $m[3][0] )
+						: '<img src="' . $src . '" alt="' . str_replace( '[', '&#91;', esc_attr( $m[3][0] ) ) . '"/>';
+				} elseif ( '[' === $whole[0] ) {
+					$href  = esc_url( $m[4][0], array( 'http', 'https', 'mailto', 'tel' ) );
+					$label = preg_replace( '#</?a\b[^>]*>#', '', self::inline_html( $m[3][0] ) ); // No link inside a link.
+					$html .= '' === $href ? $label : '<a href="' . $href . '">' . $label . '</a>';
+				} elseif ( isset( $m[7] ) ) {
+					$html .= '<em>' . self::inline_html( $m[7][0] ) . '</em>';
+				} else {
+					$inner = self::inline_html( $m[6][0] );
+					if ( '~~' === $m[5][0] ) {
+						$html .= '<s>' . $inner . '</s>';
+					} else {
+						$html .= '***' === $m[5][0] ? '<strong><em>' . $inner . '</em></strong>' : '<strong>' . $inner . '</strong>';
+					}
+				}
+			}
+		}
+		$html .= self::escape_text( substr( $text, $pos ) );
+
+		return str_replace( "\n", '<br>', $html );
 	}
 
 	/**
@@ -390,8 +553,17 @@ class ApiClay_Importer {
 	 * @return void
 	 */
 	public function render_importer_page() {
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can( 'edit_others_posts' ) ) {
 			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'apiclay' ) );
+		}
+
+		if ( null === $this->notice ) {
+			$notice_key   = 'apiclay_import_notice_' . get_current_user_id();
+			$saved_notice = get_transient( $notice_key );
+			if ( is_array( $saved_notice ) ) {
+				$this->notice = $saved_notice;
+				delete_transient( $notice_key );
+			}
 		}
 
 		$post_types = $this->get_importable_post_types();
@@ -462,7 +634,7 @@ class ApiClay_Importer {
 							</th>
 							<td>
 								<select id="apiclay_render" name="apiclay_render">
-									<option value="auto" selected><?php esc_html_e( 'Auto (static first, promotes to JS browser if needed)', 'apiclay' ); ?></option>
+									<option value="auto" selected><?php esc_html_e( 'Auto (uses a browser only when needed)', 'apiclay' ); ?></option>
 									<option value="static"><?php esc_html_e( 'Static HTTP (fastest, no browser fee)', 'apiclay' ); ?></option>
 									<option value="js"><?php esc_html_e( 'JavaScript headless browser', 'apiclay' ); ?></option>
 								</select>

@@ -21,8 +21,122 @@
 	var TextareaControl   = wp.components.TextareaControl;
 	var RangeControl      = wp.components.RangeControl;
 	var Notice            = wp.components.Notice;
+	var Button            = wp.components.Button;
+	var useState          = wp.element.useState;
 	var ServerSideRender  = wp.serverSideRender;
 	var __                = wp.i18n ? wp.i18n.__ : function ( text ) { return text; };
+
+	var ComboboxControl   = wp.components.ComboboxControl;
+	var useRef            = wp.element.useRef;
+	var page              = window.apiclayBlock || {};
+	var found             = {};
+
+	// Free calls: search the marketplace, and read the routes of one API.
+	function ask( tool, input ) {
+		var key = tool + JSON.stringify( input );
+		if ( ! found[ key ] ) {
+			var body = new FormData();
+			body.append( 'action', 'apiclay_tool' );
+			body.append( 'nonce', page.nonce );
+			body.append( 'tool', tool );
+			body.append( 'input', JSON.stringify( input ) );
+			found[ key ] = fetch( page.ajaxUrl, { method: 'POST', credentials: 'same-origin', body: body } )
+				.then( function ( res ) { return res.json(); } )
+				.then( function ( answer ) {
+					if ( ! answer.success ) {
+						throw new Error( answer.data && answer.data.message );
+					}
+					return answer.data;
+				} )
+				.catch( function ( err ) {
+					delete found[ key ];
+					throw err;
+				} );
+		}
+		return found[ key ];
+	}
+
+	// Search box for administrators. It fills the typed fields below it, which stay.
+	function ApiSearch( props ) {
+		var apis    = useState( [] );
+		var routes  = useState( [] );
+		var vendor  = useState( '' );
+		var message = useState( '' );
+		var timer   = useRef( null );
+		var latest  = useRef( 0 );
+
+		function search( words ) {
+			words = String( words || '' ).trim().toLowerCase();
+			clearTimeout( timer.current );
+			if ( words.length < 3 || /apiclay_[a-z0-9]/.test( words ) ) {
+				return;
+			}
+			var mine = ++latest.current;
+			timer.current = setTimeout( function () {
+				message[ 1 ]( __( 'Searching...', 'apiclay' ) );
+				ask( 'search', { q: words } ).then( function ( data ) {
+					if ( mine !== latest.current ) {
+						return;
+					}
+					var list = ( data.results || [] ).map( function ( api ) {
+						return { value: api.vendor, label: ( api.title || api.vendor ) + ' (' + api.vendor + ') ' + words };
+					} );
+					apis[ 1 ]( list );
+					message[ 1 ]( list.length ? '' : __( 'No API found. Try another word.', 'apiclay' ) );
+				} ).catch( function ( err ) { message[ 1 ]( err.message || __( 'The search did not work.', 'apiclay' ) ); } );
+			}, 1000 );
+		}
+
+		function choose( name ) {
+			vendor[ 1 ]( name || '' );
+			routes[ 1 ]( [] );
+			if ( ! name ) {
+				return;
+			}
+			message[ 1 ]( __( 'Loading the routes...', 'apiclay' ) );
+			ask( 'describe', { vendor: name } ).then( function ( api ) {
+				var list = ( api.routes || [] ).filter( function ( route ) {
+					return route.kind !== 'swagger' && ( route.method === 'GET' || route.method === 'POST' );
+				} );
+				routes[ 1 ]( list );
+				message[ 1 ]( list.length ? '' : __( 'This API has no list of routes. Type the path below.', 'apiclay' ) );
+				props.onVendor( name );
+			} ).catch( function ( err ) { message[ 1 ]( err.message || __( 'The routes could not be loaded.', 'apiclay' ) ); } );
+		}
+
+		return el(
+			Fragment,
+			null,
+			el( ComboboxControl, {
+				label: __( 'Search for an API', 'apiclay' ),
+				value: vendor[ 0 ],
+				options: apis[ 0 ],
+				onFilterValueChange: search,
+				onChange: choose,
+				help: message[ 0 ] || __( 'Type at least 3 letters. Searching is free.', 'apiclay' ),
+			} ),
+			routes[ 0 ].length
+				? el( SelectControl, {
+					label: __( 'Route', 'apiclay' ),
+					value: '',
+					options: [ { label: __( 'Choose a route', 'apiclay' ), value: '' } ].concat( routes[ 0 ].map( function ( route, i ) {
+						return { label: route.method + ' ' + ( route.name || route.path ), value: String( i ) };
+					} ) ),
+					onChange: function ( i ) {
+						if ( i !== '' ) {
+							props.onRoute( vendor[ 0 ], routes[ 0 ][ Number( i ) ] );
+						}
+					},
+				} )
+				: null
+		);
+	}
+
+	// The inputs of a route with the values of its example.
+	function exampleInputs( route ) {
+		var example = route.example || {};
+		return ( route.method === 'POST' ? example.body : example.query ) || {};
+	}
 
 	registerBlockType( 'apiclay/data-block', {
 		edit: function ( props ) {
@@ -30,11 +144,31 @@
 			var setAttributes = props.setAttributes;
 			var mode          = attributes.mode || 'gateway';
 			var blockProps    = useBlockProps( { className: 'apiclay-editor-block' } );
+			// The preview is a paid call, so it runs only when the button is pressed, with the settings of that moment.
+			var previewState = useState( { run: 0, attributes: null } );
+			var shown        = previewState[ 0 ];
+			var setShown     = previewState[ 1 ];
 
 			var modeFields = [];
 
 			if ( mode === 'gateway' ) {
 				var currentMethod = ( attributes.method || 'GET' ).toUpperCase();
+				if ( page.nonce ) {
+					modeFields.push( el( ApiSearch, {
+						key: 'search',
+						onVendor: function ( name ) { setAttributes( { vendor: name } ); },
+						onRoute: function ( name, route ) {
+							var inputs = exampleInputs( route );
+							setAttributes( {
+								vendor: name,
+								path: String( route.path || '' ).replace( /^\/+/, '' ),
+								method: route.method,
+								query: route.method === 'GET' ? new URLSearchParams( inputs ).toString() : '',
+								body: route.method === 'POST' ? JSON.stringify( inputs ) : '',
+							} );
+						},
+					} ) );
+				}
 				modeFields.push(
 					el( TextControl, {
 						key: 'vendor',
@@ -133,7 +267,7 @@
 						label: __( 'Render mode', 'apiclay' ),
 						value: attributes.extractRender || 'auto',
 						options: [
-							{ label: __( 'Auto (static first, promotes to JS browser if needed)', 'apiclay' ), value: 'auto' },
+							{ label: __( 'Auto (uses a browser only when needed)', 'apiclay' ), value: 'auto' },
 							{ label: __( 'Static HTTP (fastest, no browser fee)', 'apiclay' ), value: 'static' },
 							{ label: __( 'JavaScript browser', 'apiclay' ), value: 'js' },
 						],
@@ -163,6 +297,16 @@
 						status: 'info',
 						isDismissible: false,
 					}, __( 'Client App mode runs in the visitor browser using a public app_* ID only. Never paste an apiclay_* API key here.', 'apiclay' ) ),
+					page.widgets && page.widgets.length
+						? el( SelectControl, {
+							key: 'widgetId',
+							label: __( 'Saved widget', 'apiclay' ),
+							value: attributes.widgetId || '',
+							options: [ { label: __( 'None, use the fields below', 'apiclay' ), value: '' } ].concat( page.widgets ),
+							help: __( 'Make and change widgets in ApiClay > Widgets.', 'apiclay' ),
+							onChange: function ( val ) { setAttributes( { widgetId: val } ); },
+						} )
+						: null,
 					el( TextControl, {
 						key: 'appId',
 						label: __( 'Public Client App ID (Optional override)', 'apiclay' ),
@@ -219,16 +363,38 @@
 					el(
 						'p',
 						null,
-						attributes.widgetRoute
+						attributes.widgetId
+							? __( 'Saved widget: ', 'apiclay' ) + ( ( page.widgets || [] ).filter( function ( w ) { return w.value === attributes.widgetId; } ).map( function ( w ) { return w.label; } )[ 0 ] || __( 'deleted', 'apiclay' ) )
+							: attributes.widgetRoute
 							? __( 'Route: ', 'apiclay' ) + attributes.widgetRoute
 							: __( 'Configure a Client App route (vendor/path) in the block sidebar.', 'apiclay' )
 					)
 				);
 			} else if ( ServerSideRender ) {
-				preview = el( ServerSideRender, {
-					block: 'apiclay/data-block',
-					attributes: attributes,
-				} );
+				var changed = shown.attributes && JSON.stringify( shown.attributes ) !== JSON.stringify( attributes );
+				preview = el(
+					'div',
+					{ className: 'apiclay-editor-preview' },
+					el( 'strong', null, __( 'ApiClay Data Block', 'apiclay' ) ),
+					el(
+						'p',
+						null,
+						changed
+							? __( 'The settings have changed. Run the preview again to see the new result.', 'apiclay' )
+							: __( 'A preview makes a real API call and uses your ApiClay credits.', 'apiclay' )
+					),
+					el( Button, {
+						variant: 'secondary',
+						onClick: function () { setShown( { run: shown.run + 1, attributes: attributes } ); },
+					}, __( 'Run preview', 'apiclay' ) ),
+					shown.attributes
+						? el( ServerSideRender, {
+							key: 'run-' + shown.run,
+							block: 'apiclay/data-block',
+							attributes: shown.attributes,
+						} )
+						: null
+				);
 			} else {
 				preview = el(
 					'div',

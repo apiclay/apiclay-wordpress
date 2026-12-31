@@ -57,6 +57,7 @@ final class ApiClay_WP_Test_State {
 	public static $caps = array(
 		'manage_options' => true,
 		'edit_posts'     => true,
+		'edit_others_posts' => true,
 	);
 
 	/** @var bool */
@@ -97,6 +98,7 @@ final class ApiClay_WP_Test_State {
 		self::$caps               = array(
 			'manage_options' => true,
 			'edit_posts'     => true,
+			'edit_others_posts' => true,
 		);
 		self::$nonce_valid        = true;
 		self::$http_handler       = null;
@@ -365,6 +367,11 @@ function set_transient( $key, $value, $expiration = 0 ) {
 	return true;
 }
 
+function delete_transient( $key ) {
+	unset( ApiClay_WP_Test_State::$transients[ $key ] );
+	return true;
+}
+
 function wp_parse_args( $args, $defaults = array() ) {
 	if ( is_array( $args ) ) {
 		return array_merge( $defaults, $args );
@@ -547,6 +554,10 @@ function check_admin_referer( $action = -1, $query_arg = '_wpnonce' ) {
 		throw new ApiClay_Test_Exit_Exception( 'Invalid admin nonce', 403 );
 	}
 	return 1;
+}
+
+function wp_safe_redirect( $location, $status = 302 ) {
+	throw new ApiClay_Test_Exit_Exception( (string) $location, $status );
 }
 
 function wp_create_nonce( $action = -1 ) {

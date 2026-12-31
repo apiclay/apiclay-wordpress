@@ -274,10 +274,11 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 	assert.match(settingsSrc, /current_user_can\s*\(\s*'manage_options'\s*\)/);
 	assert.doesNotMatch(settingsSrc, /value="<\?php echo esc_attr\(\s*\$settings\['api_key'\]/, 'API key must never be echoed in input value');
 
-	// Verify Importer enforces nonce + edit_posts.
+	// Verify Importer enforces nonce + edit_others_posts (Editors and above).
 	const importerSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'includes/class-apiclay-importer.php'), 'utf8');
 	assert.match(importerSrc, /check_admin_referer\s*\(\s*'apiclay_import_url'/);
-	assert.match(importerSrc, /current_user_can\s*\(\s*'edit_posts'\s*\)/);
+	assert.match(importerSrc, /current_user_can\s*\(\s*'edit_others_posts'\s*\)/);
+	assert.doesNotMatch(importerSrc, /'edit_posts'/);
 
 	// Verify Publisher Bridge uses constant-time hash_equals and explicit permission_callback.
 	const publisherSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'includes/class-apiclay-publisher.php'), 'utf8');
@@ -330,6 +331,8 @@ test('WordPress.org security & compliance invariants hold across all plugin PHP 
 	assert.match(clientSrc, /%\(\?!\[0-9A-Fa-f\]\{2\}\)/);
 	assert.match(clientSrc, /hash\s*\(\s*'sha256',\s*trim\s*\(\s*\(string\)\s*\$api_key\s*\)\s*\)/);
 	assert.match(clientSrc, /'AUTH_FAILED'\s*===\s*\$own_code/);
+	assert.match(clientSrc, /'SOURCE_UNAVAILABLE'\s*!==\s*\$own_code/);
+	assert.match(clientSrc, /429\s*===\s*\$status\s*&&\s*\(\s*'POLICY_LIMIT_EXCEEDED'\s*===\s*\$own_code/);
 	assert.match(clientSrc, /X-ApiClay-Extract/);
 	assert.match(clientSrc, /X-ApiClay-Async/);
 	for (const methodName of [
@@ -638,8 +641,8 @@ test('readme.txt, apiclay.php, LICENSE, and PRIVACY.md satisfy WordPress.org Plu
 	assert.equal(phpVer[1], stableTag[1], 'apiclay.php Version must match readme.txt Stable tag');
 
 	assert.match(mainPhp, /Author:\s*ApiClay Team/);
-	assert.match(license, /ApiClay Team/);
-	assert.match(license, /hello@apiclay\.com/);
+	assert.match(license, /END OF TERMS AND CONDITIONS/, 'LICENSE must be the full GPL text');
+	assert.match(readmeMd, /Copyright \(C\) \d{4} ApiClay Team/);
 	assert.match(privacy, /ApiClay Team/);
 	assert.match(privacy, /hello@apiclay\.com/);
 	assert.match(privacy, /https:\/\/apiclay\.com\/privacy/);
@@ -716,6 +719,31 @@ test('Standalone public GitHub repo hygiene (.gitignore, package.json, zero loca
 		assert.equal(/(\.DS_Store$|\.env$|__pycache__|\.pyc$)/.test(rel), false, `Stray file found: ${rel}`);
 		const content = fs.readFileSync(file, 'utf8');
 		assert.equal(localMachinePath.test(content), false, `Local machine path leaked in ${rel}`);
+	}
+});
+
+test('A reload does not repeat the import, publish, or save forms', () => {
+	const importerSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'includes/class-apiclay-importer.php'), 'utf8');
+	assert.match(importerSrc, /wp_safe_redirect\( admin_url\( 'admin\.php\?page=apiclay-importer' \) \);\s*exit;/);
+	const publisherSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'includes/class-apiclay-publisher.php'), 'utf8');
+	assert.match(publisherSrc, /wp_safe_redirect\( admin_url\( 'admin\.php\?page=apiclay-publisher' \) \);\s*exit;/);
+	assert.equal(publisherSrc.match(/\$this->redirect_after_success\(\);/g).length, 2);
+
+	// A new token is shown once and never saved, so that page stays and only its history entry changes.
+	const adminJs = fs.readFileSync(path.join(PLUGIN_ROOT, 'assets/js/admin.js'), 'utf8');
+	for (const [tokenShown, expected] of [[true, ['/publisher']], [false, []]]) {
+		const replaced = [];
+		let ready;
+		const document = {
+			addEventListener: (name, fn) => { ready = fn; },
+			getElementById: (id) => (tokenShown && id === 'apiclay-new-publisher-token' ? {} : null),
+			querySelectorAll: () => [],
+			querySelector: () => null,
+		};
+		const window = { location: { href: '/publisher' }, history: { replaceState: (state, title, url) => replaced.push(url) } };
+		vm.runInNewContext(adminJs, { window, document });
+		ready();
+		assert.deepEqual(replaced, expected);
 	}
 });
 

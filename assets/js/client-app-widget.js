@@ -194,6 +194,62 @@
 		container.appendChild( div );
 	}
 
+	// Fills "{name}" and "{price.amount}" in the owner's text.
+	function fillText( template, value ) {
+		return template.replace( /\{\s*([^{}]+?)\s*\}/g, function ( _all, path ) {
+			var found = extractField( value, path );
+			if ( found === null || found === undefined ) {
+				return '';
+			}
+			return typeof found === 'object' ? JSON.stringify( found ) : String( found );
+		} );
+	}
+
+	function plainText( value ) {
+		if ( Array.isArray( value ) ) {
+			return value.map( plainText ).filter( Boolean ).join( ', ' );
+		}
+		if ( value !== null && typeof value === 'object' ) {
+			var name = value.title || value.name || value.label || value.value;
+			return name === undefined || name === null ? JSON.stringify( value ) : plainText( name );
+		}
+		return value === null || value === undefined ? '' : String( value );
+	}
+
+	// The two looks of saved widgets that the other looks do not cover: own text, and a table of names and values.
+	function renderSavedLook( doc, container, value, look, text ) {
+		container.replaceChildren();
+		if ( look === 'template' ) {
+			( Array.isArray( value ) ? value.slice( 0, 50 ) : [ value ] ).forEach( function ( item ) {
+				var p = doc.createElement( 'p' );
+				p.className = 'apiclay-widget-text';
+				p.textContent = fillText( text, item );
+				container.appendChild( p );
+			} );
+			return;
+		}
+		var table = doc.createElement( 'table' );
+		var body  = doc.createElement( 'tbody' );
+		table.className = 'apiclay-widget-table';
+		Object.keys( value ).slice( 0, 50 ).forEach( function ( key ) {
+			var row  = doc.createElement( 'tr' );
+			var name = doc.createElement( 'th' );
+			var cell = doc.createElement( 'td' );
+			name.setAttribute( 'scope', 'row' );
+			name.textContent = key.replace( /_/g, ' ' );
+			cell.textContent = plainText( value[ key ] );
+			row.appendChild( name );
+			row.appendChild( cell );
+			body.appendChild( row );
+		} );
+		table.appendChild( body );
+		container.appendChild( table );
+	}
+
+	function isEmpty( value ) {
+		return value === null || value === undefined || value === '' || ( typeof value === 'object' && ! Object.keys( value ).length );
+	}
+
 	function renderErrorSafe( doc, container, message ) {
 		while ( container.firstChild ) {
 			container.removeChild( container.firstChild );
@@ -235,6 +291,9 @@
 		var version   = el.getAttribute( 'data-apiclay-version' ) || '';
 		var rawParams = el.getAttribute( 'data-apiclay-params' ) || '{}';
 		var refresh   = Number( el.getAttribute( 'data-apiclay-refresh' ) || '0' );
+		var ownText   = el.getAttribute( 'data-apiclay-text' ) || '';
+		var emptyText = el.getAttribute( 'data-apiclay-empty' ) || '';
+		var errorText = el.getAttribute( 'data-apiclay-error' ) || '';
 
 		var params = {};
 		try {
@@ -260,7 +319,13 @@
 			try {
 				var data  = await client.call( route, params, { method: method } );
 				var value = field ? extractField( data, field ) : data;
-				renderValueSafe( doc, targetEl, value, template );
+				if ( emptyText && isEmpty( value ) ) {
+					renderSavedLook( doc, targetEl, null, 'template', emptyText );
+				} else if ( ( template === 'template' || template === 'kv' ) && ! isEmpty( value ) && ( template === 'template' || typeof value === 'object' ) ) {
+					renderSavedLook( doc, targetEl, value, template, ownText );
+				} else {
+					renderValueSafe( doc, targetEl, value, template );
+				}
 				return { ok: true, value: value };
 			} catch ( err ) {
 				var errCode = err && err.code ? String( err.code ).toUpperCase() : '';
@@ -268,14 +333,26 @@
 				var displayMsg = isOwnerOnly
 					? 'Service temporarily unavailable'
 					: ( ( err && err.message ) || 'Unable to load ApiClay widget data.' );
-				renderErrorSafe( doc, targetEl, displayMsg );
+				renderErrorSafe( doc, targetEl, errorText || displayMsg );
 				return { ok: false, error: err };
 			}
 		}
 
 		var firstResult = await loadOnce();
 		if ( refresh >= 10 && typeof setInterval === 'function' && ! opts.disableInterval ) {
-			setInterval( loadOnce, refresh * 1000 );
+			// Nobody sees a hidden tab, so it makes no calls. It loads once when it is shown again.
+			var lastLoad = Date.now();
+			var reload   = function () {
+				if ( doc.hidden || Date.now() - lastLoad < refresh * 1000 - 500 ) {
+					return;
+				}
+				lastLoad = Date.now();
+				loadOnce();
+			};
+			setInterval( reload, refresh * 1000 );
+			if ( typeof doc.addEventListener === 'function' ) {
+				doc.addEventListener( 'visibilitychange', reload );
+			}
 		}
 		return firstResult;
 	}

@@ -23,6 +23,12 @@ function apiclay_uninstall_cleanup_site() {
 	delete_option( 'apiclay_settings' );
 	delete_option( 'apiclay_publisher_settings' );
 	delete_option( 'apiclay_cache_version' );
+	delete_option( 'apiclay_widgets' );
+	delete_option( 'apiclay_price_undo' );
+	delete_option( 'apiclay_fill_jobs' );
+	delete_option( 'apiclay_monitor_rules' );
+	delete_option( 'apiclay_monitor_notes' );
+	delete_option( 'apiclay_monitor_secret' );
 
 	if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) ) {
 		$transient_like         = $wpdb->esc_like( '_transient_apiclay_' ) . '%';
@@ -31,9 +37,10 @@ function apiclay_uninstall_cleanup_site() {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
 				$transient_like,
-				$transient_timeout_like
+				$transient_timeout_like,
+				$wpdb->esc_like( 'apiclay_seen_' ) . '%'
 			)
 		);
 	}

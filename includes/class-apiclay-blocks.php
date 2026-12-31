@@ -98,6 +98,7 @@ class ApiClay_Blocks {
 				'widgetRoute'   => '',
 				'widgetParams'  => '{}',
 				'widgetTitle'   => '',
+				'widgetId'      => '',
 				'fallback'      => '',
 			)
 		);
@@ -105,6 +106,14 @@ class ApiClay_Blocks {
 		$mode       = sanitize_key( (string) $attrs['mode'] );
 		$is_preview = defined( 'REST_REQUEST' ) && REST_REQUEST && current_user_can( 'edit_posts' );
 		$inner_html = '';
+
+		// A preview in the editor makes a paid call with the site's API key, so it is for Editors and above.
+		if ( $is_preview && 'client_app' !== $mode && ! current_user_can( 'edit_others_posts' ) ) {
+			return $this->render_placeholder(
+				true,
+				__( 'Only Editors and Administrators can run a live preview, because it uses the ApiClay credits of this site. Visitors will see the result on the published page.', 'apiclay' )
+			);
+		}
 
 		if ( 'extract' === $mode ) {
 			$url = trim( (string) $attrs['extractUrl'] );
@@ -126,8 +135,15 @@ class ApiClay_Blocks {
 				);
 			}
 		} elseif ( 'client_app' === $mode ) {
-			$route = trim( (string) $attrs['widgetRoute'] );
-			if ( '' === $route ) {
+			$route    = trim( (string) $attrs['widgetRoute'] );
+			$saved_id = sanitize_key( (string) $attrs['widgetId'] );
+			if ( '' !== $saved_id ) {
+				$saved_atts = array( 'id' => $saved_id );
+				if ( '' !== trim( (string) $attrs['widgetTitle'] ) ) {
+					$saved_atts['title'] = (string) $attrs['widgetTitle'];
+				}
+				$inner_html = $this->shortcodes->render_widget_shortcode( $saved_atts );
+			} elseif ( '' === $route ) {
 				$inner_html = $this->render_placeholder(
 					$is_preview,
 					__( 'Enter a Client App route (vendor/path) in the block settings.', 'apiclay' )

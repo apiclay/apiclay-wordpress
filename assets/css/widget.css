@@ -46,3 +46,25 @@
 .apiclay-links-list li {
 	margin-bottom: 6px;
 }
+
+.apiclay-widget-text {
+	margin: 0 0 6px;
+}
+
+.apiclay-widget-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.apiclay-widget-table th,
+.apiclay-widget-table td {
+	padding: 6px 10px 6px 0;
+	border-bottom: 1px solid #e2e4e7;
+	text-align: start;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+
+.apiclay-widget-table th::first-letter {
+	text-transform: uppercase;
+}
