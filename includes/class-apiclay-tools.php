@@ -343,17 +343,21 @@ class ApiClay_Tools {
 	}
 
 	/**
-	 * Credits left and use of the last 30 days. Free.
+	 * Credits left and use of the last 7 days. Free.
 	 *
 	 * @return array|WP_Error
 	 */
 	private function tool_status() {
-		$account = $this->client->get_account_status();
+		$account = $this->client->get_account_status( array( 'days' => 7 ) );
 		if ( is_wp_error( $account ) ) {
 			return $account;
 		}
 		$data     = is_array( $account['data'] ) ? $account['data'] : array();
-		$totals   = isset( $data['totals'] ) && is_array( $data['totals'] ) ? $data['totals'] : array();
+		$used     = null;
+		if ( isset( $data['days'] ) && is_array( $data['days'] ) ) {
+			// The totals in the answer always cover 30 days, so the daily rows are added up instead.
+			$used = round( array_sum( wp_list_pluck( $data['days'], 'debit' ) ) - array_sum( wp_list_pluck( $data['days'], 'refund' ) ), 6 );
+		}
 		$monitors = $this->client->list_monitors();
 		$active   = null;
 		if ( ! is_wp_error( $monitors ) && isset( $monitors['data']['monitors'] ) && is_array( $monitors['data']['monitors'] ) ) {
@@ -361,7 +365,7 @@ class ApiClay_Tools {
 		}
 		return array(
 			'balance'  => isset( $data['balance'] ) ? $data['balance'] : null,
-			'used'     => isset( $totals['net_spent_30d'] ) ? $totals['net_spent_30d'] : ( isset( $totals['debit_30d'] ) ? $totals['debit_30d'] : null ),
+			'used'     => $used,
 			'monitors' => $active,
 		);
 	}

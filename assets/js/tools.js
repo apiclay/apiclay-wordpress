@@ -616,7 +616,7 @@
 		post( 'status' ).then( function ( data ) {
 			var stats = [
 				[ __( 'Credits left', 'apiclay' ), data.balance, 2 ],
-				[ __( 'Used in 30 days', 'apiclay' ), data.used, 2 ],
+				[ __( 'Used in 7 days', 'apiclay' ), data.used, 2 ],
 				[ __( 'Active monitors', 'apiclay' ), data.monitors, 0 ],
 			].filter( function ( one ) { return one[ 1 ] !== null; } );
 			box.replaceChildren.apply( box, stats.map( function ( one ) {

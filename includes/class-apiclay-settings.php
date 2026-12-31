@@ -1385,7 +1385,7 @@ class ApiClay_Settings {
 			<div class="apiclay-card" id="apiclay-account-pricing">
 				<h2><?php esc_html_e( 'Live Account Balance & Pricing Catalog (0 credits)', 'apiclay' ); ?></h2>
 				<p class="description">
-					<?php esc_html_e( 'Check your current ApiClay credit balance, 30-day totals, daily spend, and live proxy pool rates, browser rendering fees, and CAPTCHA fees without leaving WordPress.', 'apiclay' ); ?>
+					<?php esc_html_e( 'Check your current ApiClay credit balance, totals for the chosen days, daily spend, and live proxy pool rates, browser rendering fees, and CAPTCHA fees without leaving WordPress.', 'apiclay' ); ?>
 				</p>
 				<div class="apiclay-actions-row">
 					<label for="apiclay-account-days" class="apiclay-field-label"><?php esc_html_e( 'Days (1 to 7)', 'apiclay' ); ?></label>

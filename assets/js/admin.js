@@ -845,19 +845,18 @@
 						if ( formatted.timezone ) {
 							appendSummaryRow( summaryBox, 'Time zone', formatted.timezone );
 						}
-						if ( formatted.totals && typeof formatted.totals === 'object' ) {
-							var spent30 = formatted.totals.net_spent_30d !== undefined
-								? formatted.totals.net_spent_30d
-								: formatted.totals.debit_30d;
-							if ( spent30 !== undefined ) {
-								appendSummaryRow( summaryBox, '30-day net spend', String( spent30 ) + ' credits' );
-							}
-							if ( formatted.totals.added_30d !== undefined ) {
-								appendSummaryRow( summaryBox, '30-day credits added', String( formatted.totals.added_30d ) + ' credits' );
-							}
-							if ( formatted.totals.refund_30d !== undefined ) {
-								appendSummaryRow( summaryBox, '30-day refunds', String( formatted.totals.refund_30d ) + ' credits' );
-							}
+						if ( Array.isArray( formatted.days ) ) {
+							// The totals in the answer always cover 30 days, so the daily rows are added up instead.
+							var sumDays = function ( name ) {
+								return formatted.days.reduce( function ( sum, day ) {
+									return sum + ( Number( day[ name ] ) || 0 );
+								}, 0 );
+							};
+							var span    = formatted.days.length + '-day ';
+							var refunds = sumDays( 'refund' );
+							appendSummaryRow( summaryBox, span + 'net spend', Number( ( sumDays( 'debit' ) - refunds ).toFixed( 6 ) ) + ' credits' );
+							appendSummaryRow( summaryBox, span + 'credits added', Number( sumDays( 'added' ).toFixed( 6 ) ) + ' credits' );
+							appendSummaryRow( summaryBox, span + 'refunds', Number( refunds.toFixed( 6 ) ) + ' credits' );
 						}
 						balanceOutEl.appendChild( summaryBox );
 						appendRawDetails( balanceOutEl, 'View full account summary JSON', formatted );

@@ -844,7 +844,11 @@ test('admin.js handles wrapped Monitors/Websets, binary summary, POST->GET clear
 				balance: 42.5,
 				timezone: 'America/New_York',
 				updated_at: 1700000000,
-				totals: { net_spent_30d: 3.25 },
+				days: [
+					{ date: '2026-12-01', added: 10, refund: 0, debit: 0.1, calls: 1 },
+					{ date: '2026-12-02', added: 0, refund: 0.5, debit: 3.65, calls: 4 },
+				],
+				totals: { net_spent_30d: 99 },
 				target: { nested_at: 1700000000 },
 			},
 		},
@@ -1017,7 +1021,9 @@ test('admin.js handles wrapped Monitors/Websets, binary summary, POST->GET clear
 	assert.equal(acctCall.params.start_date, '2026-12-01');
 	const balText = balanceOut.collectText();
 	assert.match(balText, /America\/New_York/);
+	assert.match(balText, /2-day net spend/);
 	assert.match(balText, /3\.25 credits/);
+	assert.match(balText, /2-day refunds/);
 	assert.match(balText, /2023-11-14T22:13:20\.000Z/);
 	assert.match(balText, /"nested_at": 1700000000/);
 
