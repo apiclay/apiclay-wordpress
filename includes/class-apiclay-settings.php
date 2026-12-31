@@ -871,6 +871,7 @@ class ApiClay_Settings {
 	 * @return array|null Returns decoded array, or sends JSON 400 error and returns null.
 	 */
 	private function read_post_json_object( $field_name ) {
+		check_ajax_referer( 'apiclay_admin_nonce', 'nonce' );
 		// Read raw JSON object string before strict json_decode() so valid payload characters are not mangled.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$raw = isset( $_POST[ $field_name ] ) ? trim( (string) wp_unslash( $_POST[ $field_name ] ) ) : '';

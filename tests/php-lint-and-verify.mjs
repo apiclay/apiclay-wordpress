@@ -565,7 +565,7 @@ test('package-zip.sh builds a clean WP.org release ZIP excluding tests and dev s
 		assert.ok(listing.includes('apiclay/includes/class-apiclay-mcp.php'), 'ZIP must contain class-apiclay-mcp.php');
 		assert.ok(listing.includes('apiclay/readme.txt'), 'ZIP must contain apiclay/readme.txt');
 		assert.ok(listing.includes('apiclay/LICENSE'), 'ZIP must contain apiclay/LICENSE');
-		assert.ok(listing.includes('apiclay/PRIVACY.md'), 'ZIP must contain apiclay/PRIVACY.md');
+		assert.equal(listing.includes('apiclay/PRIVACY.md'), false, 'ZIP must exclude PRIVACY.md (WordPress.org warns about it; readme.txt has the same facts)');
 		assert.ok(listing.includes('apiclay/uninstall.php'), 'ZIP must contain apiclay/uninstall.php');
 		assert.ok(listing.includes('apiclay/blocks/apiclay-data/block.json'), 'ZIP must contain block.json');
 		assert.ok(listing.includes('apiclay/assets/js/vendor/apiclay-web.js'), 'ZIP must contain vendored @apiclay/web SDK');

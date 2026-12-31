@@ -141,18 +141,19 @@ class ApiClay_Product_Updates {
 		// WooCommerce's own table for these lookups. One of two fixed column names.
 		$column = $barcode ? 'global_unique_id' : 'sku';
 		$places = implode( ', ', array_fill( 0, count( $codes ), '%s' ) );
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		// The number of %s follows the number of codes, so the checker cannot count them.
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT posts.ID AS id, posts.post_parent AS parent, posts.post_type AS type, lookup.sku AS sku, lookup.{$column} AS code
+				"SELECT posts.ID AS id, posts.post_parent AS parent, posts.post_type AS type, lookup.sku AS sku, lookup.%i AS code
 				FROM {$wpdb->posts} AS posts
 				INNER JOIN {$wpdb->prefix}wc_product_meta_lookup AS lookup ON posts.ID = lookup.product_id
 				WHERE posts.post_type IN ( 'product', 'product_variation' )
 				AND posts.post_status NOT IN ( 'trash', 'auto-draft' )
-				AND lookup.{$column} IN ( {$places} )
+				AND lookup.%i IN ( {$places} )
 				ORDER BY posts.ID",
-				array_values( $codes )
+				array_merge( array( $column, $column ), array_values( $codes ) )
 			)
 		);
 		// phpcs:enable
