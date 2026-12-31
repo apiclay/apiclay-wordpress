@@ -1,6 +1,6 @@
-=== ApiClay - REST API Connector & Web Extractor for WooCommerce ===
+=== ApiClay - REST API Connector for WooCommerce ===
 Contributors: apiclay
-Tags: rest api, api connector, web scraper, woocommerce, gutenberg
+Tags: rest api, api connector, woocommerce, product import, gutenberg
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
@@ -57,6 +57,10 @@ This plugin needs ApiClay, a service run by ApiClay Team. It sends data to `http
 
 [Terms of Service](https://apiclay.com/terms) | [Privacy Policy](https://apiclay.com/privacy) | [Contact](https://apiclay.com/contact) | hello@apiclay.com
 
+= Source code =
+
+All code in this plugin is readable. `assets/js/vendor/apiclay-web.js` is the ApiClay browser library, version 1.0.3, MIT License. Its source is [@apiclay/web on npm](https://www.npmjs.com/package/@apiclay/web).
+
 == Installation ==
 
 1. In WordPress, open **Plugins > Add New**, install ApiClay and activate it.
@@ -92,10 +96,12 @@ Deactivating it pauses the monitors made on this site, so they use no credits. D
 
 == Screenshots ==
 
-1. Settings: API key, caching, allowed routes and how web pages are read.
-2. The ApiClay Data block in the editor.
-3. URL Importer: save a web page as a draft.
-4. Publisher Bridge: choose which posts to share.
+1. Home: choose what you want to do.
+2. Widgets: choose an API and show its data on a page.
+3. Add WooCommerce products from links, with your own price rule.
+4. Update existing products: see the old and new values before you save them.
+5. Read web pages and save them as drafts.
+6. Monitors: get an email or update a product when a value changes.
 
 == Changelog ==
 

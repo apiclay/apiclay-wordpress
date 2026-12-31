@@ -7,7 +7,7 @@
 	"category": "widgets",
 	"icon": "rest-api",
 	"description": "Connect WordPress to external REST APIs, extract live webpages to Markdown or JSON, or embed browser-safe ApiClay Client App widgets.",
-	"keywords": [ "apiclay", "rest api", "api connector", "web scraper", "markdown", "extract", "client app", "widget", "woocommerce" ],
+	"keywords": [ "apiclay", "rest api", "api connector", "markdown", "extract", "client app", "widget", "woocommerce" ],
 	"textdomain": "apiclay",
 	"supports": {
 		"html": false,
