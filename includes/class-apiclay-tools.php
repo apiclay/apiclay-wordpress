@@ -355,7 +355,7 @@ class ApiClay_Tools {
 		$data     = is_array( $account['data'] ) ? $account['data'] : array();
 		$used     = null;
 		if ( isset( $data['days'] ) && is_array( $data['days'] ) ) {
-			// The totals in the answer always cover 30 days, so the daily rows are added up instead.
+			// The daily rows are added up, so this always covers exactly the days in the answer.
 			$used = round( array_sum( wp_list_pluck( $data['days'], 'debit' ) ) - array_sum( wp_list_pluck( $data['days'], 'refund' ) ), 6 );
 		}
 		$monitors = $this->client->list_monitors();

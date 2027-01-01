@@ -848,7 +848,7 @@ test('admin.js handles wrapped Monitors/Websets, binary summary, POST->GET clear
 					{ date: '2026-12-01', added: 10, refund: 0, debit: 0.1, calls: 1 },
 					{ date: '2026-12-02', added: 0, refund: 0.5, debit: 3.65, calls: 4 },
 				],
-				totals: { net_spent_30d: 99 },
+				totals: { net_spent: 99 },
 				target: { nested_at: 1700000000 },
 			},
 		},

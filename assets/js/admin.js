@@ -846,7 +846,7 @@
 							appendSummaryRow( summaryBox, 'Time zone', formatted.timezone );
 						}
 						if ( Array.isArray( formatted.days ) ) {
-							// The totals in the answer always cover 30 days, so the daily rows are added up instead.
+							// The daily rows are added up, so this always covers exactly the days in the answer.
 							var sumDays = function ( name ) {
 								return formatted.days.reduce( function ( sum, day ) {
 									return sum + ( Number( day[ name ] ) || 0 );

@@ -1,24 +1,28 @@
-=== ApiClay - REST API Connector for WooCommerce ===
+=== ApiClay - Live Data, Automation & REST API Connector for WooCommerce ===
 Contributors: apiclay
-Tags: rest api, api connector, woocommerce, product import, gutenberg
+Tags: rest api, automation, woocommerce, product import, gutenberg
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Show live API data on your pages, turn web pages into drafts, add and update WooCommerce products, and get an email when a price changes.
+Bring the whole world of data into WordPress, without code: flights, football, stocks, weather, news and prices for your pages, posts and shop.
 
 == Description ==
 
-ApiClay connects your WordPress site to the REST APIs on [ApiClay](https://apiclay.com), such as weather, prices, recipes and news. You need one API key for all of them. It also reads web pages, so you can turn a page into a draft or a product.
+ApiClay brings the whole world of data into WordPress, without code: flights, football, stock prices, exchange rates, hotels, jobs, homes for sale, movies, events, weather, news, recipes, product prices and much more. Search for what you need, choose it, and put it on your page, in your posts or in your WooCommerce shop.
+
+The data comes from the REST APIs on [ApiClay](https://apiclay.com), and one API key works for all of them. The plugin also reads web pages, so you can turn a page into a draft or a product.
 
 = What you can do =
 
+These are examples of what you can do with the data:
+
 * **Widgets**: choose an API, choose how its data looks, and add it to a page with the ApiClay Data block or a shortcode.
 * **Read websites**: turn web pages into clean text and save them as drafts.
-* **Content**: make drafts from the items of an API answer, such as news, recipes or events.
+* **Content**: make drafts from the items of an API answer, such as events, jobs, movies, news or recipes.
 * **WooCommerce**: add products from links, update products you already have from an API or web pages, change many prices with a preview and undo, and fill in missing product details.
 * **Monitors**: get an email, or update a product, when a price or another value changes.
 * **Publisher Bridge**: offer your own posts or products as a read-only API, and list it on ApiClay if you like.
@@ -70,6 +74,18 @@ All code in this plugin is readable. `assets/js/vendor/apiclay-web.js` is the Ap
 
 == Frequently Asked Questions ==
 
+= How do I connect an API to WordPress without code? =
+
+Install the plugin, paste your ApiClay API key, search for an API and press **Get data**. Then choose what to show or save.
+
+= How do I show live data on a WordPress page? =
+
+Open **ApiClay > Widgets**, search for the data, for example the weather, choose what to show and save the widget. Then add the ApiClay Data block to your page and choose your widget. It gets the data again each time the page opens.
+
+= How do I update WooCommerce prices in bulk? =
+
+Open **ApiClay > WooCommerce**, go to **Update existing products**, and choose an API or web pages with the new prices. The plugin finds your products by SKU or barcode and shows the old and new values before you save. You can put the old values back.
+
 = Can visitors see my API key? =
 
 No. The key stays on your server. Widgets use a public App ID that works only for the routes you chose.
@@ -105,6 +121,11 @@ Deactivating it pauses the monitors made on this site, so they use no credits. D
 
 == Changelog ==
 
+= 1.2.1 =
+* Fixed: monitors could not be paused or continued, and kept running after the plugin was deactivated.
+* Fixed: a widget showed empty values on the public page when an API labels its data as plain text.
+* Fixed: a bulk job now says when an answer is over 64 KB and was cut off. The product stays as it is.
+
 = 1.2.0 =
 * WooCommerce: "Update existing products" brings prices, buy prices, stock, texts and other details from an API or web pages to products you already have. Products are matched by SKU or barcode, you see old and new values before saving, and you can put the old values back.
 
@@ -122,6 +143,9 @@ Deactivating it pauses the monitors made on this site, so they use no credits. D
 * First release: shortcodes, the ApiClay Data block, URL Importer, Publisher Bridge and WooCommerce hooks.
 
 == Upgrade Notice ==
+
+= 1.2.1 =
+Fixes monitors that could not be paused, and widgets with empty values.
 
 = 1.2.0 =
 Adds "Update existing products" for WooCommerce. Your settings, shortcodes and blocks keep working.

@@ -246,6 +246,18 @@
 		container.appendChild( table );
 	}
 
+	// Some APIs send JSON but label it as plain text. The settings page reads it as data, so the public page must too.
+	function readJson( data ) {
+		if ( typeof data !== 'string' || ! /^\s*[\[{]/.test( data ) ) {
+			return data;
+		}
+		try {
+			return JSON.parse( data );
+		} catch ( _err ) {
+			return data;
+		}
+	}
+
 	function isEmpty( value ) {
 		return value === null || value === undefined || value === '' || ( typeof value === 'object' && ! Object.keys( value ).length );
 	}
@@ -317,7 +329,7 @@
 
 		async function loadOnce() {
 			try {
-				var data  = await client.call( route, params, { method: method } );
+				var data  = readJson( await client.call( route, params, { method: method } ) );
 				var value = field ? extractField( data, field ) : data;
 				if ( emptyText && isEmpty( value ) ) {
 					renderSavedLook( doc, targetEl, null, 'template', emptyText );

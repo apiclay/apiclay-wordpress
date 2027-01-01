@@ -1564,7 +1564,7 @@ apiclay_test(
 							'active'     => true,
 							'state'      => array( 'runs' => 5 ),
 							'webhook'    => array( 'url' => '', 'secret_set' => true ),
-							'target'     => array( 'vendor' => 'shop', 'path' => '/p' ),
+							'target'     => array( 'vendor' => 'shop', 'path' => '/p', 'query' => array( 'q' => 'mug' ), 'body' => new stdClass() ),
 						)
 					),
 					'headers'  => array( 'content-type' => 'application/json' ),
@@ -1599,6 +1599,11 @@ apiclay_test(
 			}
 		}
 		apiclay_assert( is_array( $put_mon ) && false === $put_mon['active'], 'set_monitor_active PUTs active=false' );
+		$put_body = '';
+		foreach ( $seen_rest as $entry ) {
+			$put_body = 'PUT' === $entry['method'] ? (string) $entry['body'] : $put_body;
+		}
+		apiclay_assert( false !== strpos( $put_body, '"query":{"q":"mug"},"body":{}' ), 'set_monitor_active sends an empty object back as an object, not as a list' );
 		apiclay_assert( ! isset( $put_mon['state'] ) && ! isset( $put_mon['monitor_id'] ) && ! isset( $put_mon['webhook'] ), 'set_monitor_active strips read-only fields and empty webhook' );
 	}
 );
@@ -2058,6 +2063,39 @@ apiclay_test(
 		apiclay_assert_same( 0, apiclay_updates_save( $updates, 'r1', 1, array( 'title' => 'X' ) )['saved'], 'no right to edit' );
 		apiclay_assert_same( 0, wc_get_product( 1 )->saves, 'nothing was saved' );
 		apiclay_assert_same( false, get_option( ApiClay_Product_Updates::RUN_OPTION ), 'no update was started' );
+	}
+);
+
+apiclay_test(
+	'Bulk job: an answer that was cut off changes nothing and says why',
+	function () {
+		apiclay_updates_store( array( new WC_Product( 1, array( 'name' => 'Old' ) ), new WC_Product( 2, array( 'name' => 'Old' ) ) ) );
+		$jobs = function ( $path ) {
+			$save = array( 'target' => 'description', 'key' => '', 'path' => $path );
+			update_option( ApiClay_Store::JOBS_OPTION, array( '67d1b2c3d4e5f60718293088' => array( 'rows' => 2, 'rule' => array(), 'saves' => array( $save ) ) ) );
+		};
+		ApiClay_WP_Test_State::$http_handler = function () {
+			$rows = array(
+				array( 'input' => array( 'wc_product_id' => 1 ), 'status' => 'ok', 'result' => '{"text":"New","more":"abc', 'truncated' => true ),
+				array( 'input' => array( 'wc_product_id' => 2 ), 'status' => 'ok', 'result' => array( 'text' => 'New' ), 'truncated' => false ),
+			);
+			return array(
+				'response' => array( 'code' => 200 ),
+				'body'     => json_encode( array( 'rows' => $rows, 'total' => 2 ) ),
+				'headers'  => array( 'content-type' => 'application/json' ),
+			);
+		};
+		update_option( APICLAY_OPTION_KEY, array( 'api_key' => 'apiclay_test_secret_123' ) );
+		$store = new ApiClay_Store( new ApiClay_Client() );
+		$input = array( 'id' => '67d1b2c3d4e5f60718293088', 'write' => true );
+		$jobs( 'text' );
+		$done = $store->fill_results( $input );
+		apiclay_assert_same( 1, $done['saved'], 'only the whole answer is saved' );
+		apiclay_assert( false !== strpos( $done['items'][0]['note'], 'over 64 KB' ), 'the reason is shown' );
+		apiclay_assert_same( array(), $done['items'][0]['changes'], 'no change is listed' );
+		apiclay_assert_same( 0, wc_get_product( 1 )->saves, 'the product is not saved' );
+		$jobs( '' );
+		apiclay_assert_same( '', $store->fill_results( $input )['items'][0]['note'], 'a long text that is saved as a whole works as before' );
 	}
 );
 

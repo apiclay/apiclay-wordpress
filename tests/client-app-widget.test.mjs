@@ -509,3 +509,34 @@ test('mountWidget neutrally masks owner-only APP_PAUSED and ACCOUNT_INACTIVE err
 		assert.equal(bodyEl.textContent, 'Service temporarily unavailable');
 	}
 });
+
+test('mountWidget reads JSON that an API labels as plain text, and leaves real text alone', async () => {
+	const mount = async (body, template, text) => {
+		widget.resetSharedClients();
+		const doc = createMockDocument();
+		doc.createElement = (tag) => {
+			const el = createMockElement(tag, doc);
+			el.replaceChildren = function () { this.children.length = 0; };
+			return el;
+		};
+		const el = doc.createElement('div');
+		el.setAttribute('data-apiclay-app-id', 'app_weather_web_01');
+		el.setAttribute('data-apiclay-route', 'weatherapi/weather');
+		el.setAttribute('data-apiclay-template', template);
+		el.setAttribute('data-apiclay-text', text);
+		const result = await widget.mountWidget(el, {
+			document: doc,
+			storage: null,
+			disableInterval: true,
+			fetchImpl: async (url) => url.endsWith('/v1/client-apps/device')
+				? makeJsonResponse(200, { pass: 'p', device_id: 'd', expires_at: Math.floor(Date.now() / 1000) + 7 * 86400, per_second_limit: 5 })
+				: makeJsonResponse(200, body, 'text/plain; charset=utf-8'),
+		});
+		assert.equal(result.ok, true);
+		return el.textContent;
+	};
+	const weather = { current_condition: [{ temp_C: '5', weatherDesc: [{ value: 'Partly cloudy' }] }] };
+	assert.equal(await mount(weather, 'template', 'It is {current_condition.0.temp_C} °C. {current_condition.0.weatherDesc.0.value}.'), 'It is 5 °C. Partly cloudy.');
+	assert.equal(await mount('Partly cloudy', 'auto', ''), 'Partly cloudy');
+	assert.equal(await mount('[not json', 'auto', ''), '[not json');
+});

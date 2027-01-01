@@ -1051,6 +1051,12 @@ class ApiClay_Store {
 					$decoded = json_decode( $result, true );
 					$result  = null === $decoded ? $result : $decoded;
 				}
+				// ApiClay keeps 64 KB of an answer. A longer one is cut text, so no value inside it can be read.
+				if ( ! empty( $row['truncated'] ) && is_string( $result ) && array_filter( array_column( $job['saves'], 'path' ), 'strlen' ) ) {
+					$item['note'] = __( 'This answer is over 64 KB, so the value was cut off.', 'apiclay' );
+				}
+			}
+			if ( '' === $item['note'] ) {
 				$changed = false;
 				foreach ( $job['saves'] as $save ) {
 					$value = self::value_at( $result, $save['path'] );

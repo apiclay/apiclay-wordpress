@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name:       ApiClay - REST API Connector for WooCommerce
- * Description:       Show live API data on your pages, turn web pages into drafts, add and update WooCommerce products, and get an email when a price changes.
- * Version:           1.2.0
+ * Plugin Name:       ApiClay - Live Data, Automation & REST API Connector for WooCommerce
+ * Description:       Bring the whole world of data into WordPress, without code: flights, football, stocks, weather, news and prices for your pages, posts and shop.
+ * Version:           1.2.1
  * Requires at least: 6.3
  * Requires PHP:      7.4
  * Author:            ApiClay Team
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'APICLAY_VERSION' ) ) {
-	define( 'APICLAY_VERSION', '1.2.0' );
+	define( 'APICLAY_VERSION', '1.2.1' );
 }
 
 if ( ! defined( 'APICLAY_PLUGIN_FILE' ) ) {

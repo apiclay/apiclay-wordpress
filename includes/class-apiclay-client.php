@@ -1837,16 +1837,18 @@ class ApiClay_Client {
 		if ( is_wp_error( $current_resp ) ) {
 			return $current_resp;
 		}
-		$raw = ( is_array( $current_resp['data'] ) && isset( $current_resp['data']['monitor'] ) && is_array( $current_resp['data']['monitor'] ) )
-			? $current_resp['data']['monitor']
-			: ( is_array( $current_resp['data'] ) ? $current_resp['data'] : array() );
+		// Read as objects: in a PHP array an empty object becomes a list, and ApiClay refuses that list.
+		$monitor = json_decode( (string) $current_resp['raw'] );
+		if ( isset( $monitor->monitor ) && is_object( $monitor->monitor ) ) {
+			$monitor = $monitor->monitor;
+		}
 
-		$payload = $raw;
+		$payload = is_object( $monitor ) ? get_object_vars( $monitor ) : array();
 		foreach ( array( 'monitor_id', 'id', 'state', 'created_at', 'updated_at' ) as $ro_key ) {
 			unset( $payload[ $ro_key ] );
 		}
-		if ( isset( $payload['webhook'] ) && is_array( $payload['webhook'] ) ) {
-			$wh_url = isset( $payload['webhook']['url'] ) ? trim( (string) $payload['webhook']['url'] ) : '';
+		if ( isset( $payload['webhook'] ) ) {
+			$wh_url = isset( $payload['webhook']->url ) ? trim( (string) $payload['webhook']->url ) : '';
 			if ( '' !== $wh_url ) {
 				$payload['webhook'] = array( 'url' => $wh_url );
 			} else {
